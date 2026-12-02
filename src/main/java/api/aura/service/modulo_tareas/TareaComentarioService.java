@@ -197,6 +197,28 @@ public class TareaComentarioService {
                 return comentario.getTarea() != null ? comentario.getTarea().getId() : null;
         }
 
+        /** Autor de un comentario; null si no consta. */
+        @Transactional(readOnly = true)
+        public Integer autorDelComentario(Long comentarioId) {
+                mt_Comentario comentario = comentarioRepository.findById(comentarioId)
+                                .orElseThrow(() -> new IllegalArgumentException("Comentario no encontrado"));
+                return comentario.getUsuarioAutor() != null ? comentario.getUsuarioAutor().getId() : null;
+        }
+
+        @Transactional(readOnly = true)
+        public boolean esAdjuntoDeComentario(Long adjuntoId) {
+                return obtenerAdjunto(adjuntoId).getComentario() != null;
+        }
+
+        /** Autor del comentario al que pertenece un adjunto; null si es un adjunto directo de la tarea. */
+        @Transactional(readOnly = true)
+        public Integer autorDelComentarioDelAdjunto(Long adjuntoId) {
+                mt_Adjunto adjunto = obtenerAdjunto(adjuntoId);
+                mt_Comentario comentario = adjunto.getComentario();
+                if (comentario == null || comentario.getUsuarioAutor() == null) return null;
+                return comentario.getUsuarioAutor().getId();
+        }
+
         /** Tarea a la que pertenece un adjunto (directo o de un comentario); null si no hay. */
         @Transactional(readOnly = true)
         public Long tareaDelAdjunto(Long adjuntoId) {

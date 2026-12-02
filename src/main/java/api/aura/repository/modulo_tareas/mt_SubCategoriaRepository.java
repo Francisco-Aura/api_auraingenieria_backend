@@ -7,4 +7,6 @@ import java.util.List;
 
 public interface mt_SubCategoriaRepository extends JpaRepository<mt_SubCategoria, Long> {
     List<mt_SubCategoria> findByActivoTrueOrderByNombreAsc();
+
+    java.util.Optional<mt_SubCategoria> findByCodigoAndActivoTrue(String codigo);
 }

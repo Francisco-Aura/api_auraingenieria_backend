@@ -105,6 +105,7 @@ public class PlantillaService {
             t.setEtapaPago(etapa instanceof Number n ? n.intValue() : null);
             t.setCarpetaDropbox(String.valueOf(paso.getOrDefault("dropbox_folder", "")));
             t.setTipo(String.valueOf(paso.getOrDefault("kind", "")));
+            t.setSubcategoria(String.valueOf(paso.getOrDefault("subcategory", "")));
             t.setUsa(new ArrayList<>((List<String>) paso.getOrDefault("uses", List.of())));
             t.setPosicion(posicion++);
             t.setInicio(inicio);

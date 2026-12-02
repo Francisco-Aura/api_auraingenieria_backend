@@ -180,4 +180,36 @@ class TareaPermisosTest {
         verify(comentarios, never()).eliminarAdjunto(any());
         verify(comentarios, never()).actualizarAdjunto(any(), any());
     }
+
+    @Test
+    void fijar_y_cambiar_archivos_de_un_comentario_solo_su_autor_o_un_administrador() throws Exception {
+        api.aura.service.modulo_tareas.TareaComentarioService comentarios =
+                mock(api.aura.service.modulo_tareas.TareaComentarioService.class);
+        when(comentarios.tareaDelComentario(4L)).thenReturn(20L);
+        when(comentarios.tareaDelAdjunto(5L)).thenReturn(20L);
+        when(comentarios.autorDelComentario(4L)).thenReturn(9);
+        when(comentarios.esAdjuntoDeComentario(5L)).thenReturn(true);
+        when(comentarios.autorDelComentarioDelAdjunto(5L)).thenReturn(9);
+        when(comentarios.actualizarAdjunto(eq(5L), any()))
+                .thenReturn(api.aura.entity.modulo_tareas.mt_Adjunto.builder().id(5L).build());
+        var comentariosControlador = new api.aura.controller.modulo_tareas.TareaComentarioController(
+                comentarios, mock(FileStorageService.class), servicio);
+
+        // Otro usuario que ve la tarea: rechazado
+        AuraUserHolder.set(new UsuarioSesion(7, "Ana", 2));
+        assertThatThrownBy(() -> comentariosControlador.toggleFijado(4L)).isInstanceOf(SecurityException.class);
+        assertThatThrownBy(() -> comentariosControlador.eliminarAdjunto(5L)).isInstanceOf(SecurityException.class);
+        assertThatThrownBy(() -> comentariosControlador.actualizarAdjunto(5L, null)).isInstanceOf(SecurityException.class);
+        verify(comentarios, never()).toggleFijado(any());
+        verify(comentarios, never()).eliminarAdjunto(any());
+        verify(comentarios, never()).actualizarAdjunto(any(), any());
+
+        // El autor y un administrador: permitido
+        AuraUserHolder.set(new UsuarioSesion(9, "Luis", 2));
+        assertThatCode(() -> comentariosControlador.toggleFijado(4L)).doesNotThrowAnyException();
+        assertThatCode(() -> comentariosControlador.eliminarAdjunto(5L)).doesNotThrowAnyException();
+        AuraUserHolder.set(new UsuarioSesion(1, "Admin", 1));
+        assertThatCode(() -> comentariosControlador.toggleFijado(4L)).doesNotThrowAnyException();
+        assertThatCode(() -> comentariosControlador.actualizarAdjunto(5L, null)).doesNotThrowAnyException();
+    }
 }

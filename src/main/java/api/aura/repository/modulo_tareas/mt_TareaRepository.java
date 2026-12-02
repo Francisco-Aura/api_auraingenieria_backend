@@ -13,8 +13,51 @@ public interface mt_TareaRepository extends JpaRepository<mt_Tarea, Long> {
 
     List<mt_Tarea> findByUsuarioAsignado_Id(Integer usuarioId);
 
+    /** Tareas sin completar del usuario cuyo vencimiento ya pasó. */
+    @Query("SELECT t FROM mt_Tarea t WHERE t.usuarioAsignado.id = :usuarioId AND t.estado.estadoFinal = false "
+         + "AND t.fechaVencimiento < :ahora ORDER BY t.fechaVencimiento")
+    List<mt_Tarea> vencidasDe(@Param("usuarioId") Integer usuarioId, @Param("ahora") LocalDateTime ahora);
+
+    /** Tareas sin completar de cualquier trabajador cuyo vencimiento ya pasó. */
+    @Query("SELECT t FROM mt_Tarea t WHERE t.usuarioAsignado IS NOT NULL AND t.estado.estadoFinal = false "
+         + "AND t.fechaVencimiento < :ahora ORDER BY t.fechaVencimiento")
+    List<mt_Tarea> vencidasDeTodos(@Param("ahora") LocalDateTime ahora);
+
+    /** Tareas de cualquier trabajador completadas entre dos instantes. */
+    @Query("SELECT t FROM mt_Tarea t WHERE t.usuarioAsignado IS NOT NULL AND t.estado.estadoFinal = true "
+         + "AND t.fechaFinalizacion >= :desde AND t.fechaFinalizacion < :hasta")
+    List<mt_Tarea> completadasEntreTodos(@Param("desde") LocalDateTime desde, @Param("hasta") LocalDateTime hasta);
+
+    /** Tareas del usuario completadas entre dos instantes. */
+    @Query("SELECT t FROM mt_Tarea t WHERE t.usuarioAsignado.id = :usuarioId AND t.estado.estadoFinal = true "
+         + "AND t.fechaFinalizacion >= :desde AND t.fechaFinalizacion < :hasta")
+    List<mt_Tarea> completadasEntre(@Param("usuarioId") Integer usuarioId, @Param("desde") LocalDateTime desde,
+                                    @Param("hasta") LocalDateTime hasta);
+
+
+    /**
+     * La tarea «actividad» abierta de una persona: la de su categoría, subcategoría y cliente (sin cliente si es nulo) que no se ha
+     * completado y no tiene vencimiento ni repetición, así que no es una tarea normal que casualmente comparta subcategoría.
+     */
+    @Query("""
+            SELECT t FROM mt_Tarea t
+            WHERE t.usuarioAsignado.id = :usuarioId
+              AND t.categoria.id = :categoriaId
+              AND t.subcategoria.id = :subcategoriaId
+              AND ((:clienteId IS NULL AND t.clienteRelacionado IS NULL) OR t.clienteRelacionado.id = :clienteId)
+              AND t.tareaProyectoId IS NULL
+              AND t.fechaVencimiento IS NULL
+              AND t.repetir IS NULL
+              AND (t.estado IS NULL OR t.estado.estadoFinal = false)
+            ORDER BY t.id
+            """)
+    List<mt_Tarea> buscarActividad(@Param("usuarioId") Integer usuarioId, @Param("categoriaId") Long categoriaId,
+            @Param("subcategoriaId") Long subcategoriaId, @Param("clienteId") Integer clienteId);
 
     List<mt_Tarea> findByClienteRelacionado_Id(Integer clienteId);
+
+    /** Las tareas que vienen de un proyecto del Planificador (las copias y las que se conservaron al borrarse su tarea). */
+    List<mt_Tarea> findByProyectoId(String proyectoId);
 
     long countByUsuarioAsignado_IdAndEstado_EstadoFinalFalse(Integer usuarioId);
 

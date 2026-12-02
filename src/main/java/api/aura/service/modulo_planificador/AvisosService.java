@@ -52,7 +52,7 @@ public class AvisosService {
     }
 
     /** Grupos de un departamento. «ADMINISTRACIÓN/COORDINACIÓN» son dos; sin departamento, ninguno. */
-    static List<String> gruposDe(String departamento) {
+    public static List<String> gruposDe(String departamento) {
         List<String> claves = new ArrayList<>();
         for (String parte : (departamento == null ? "" : departamento).split("/", -1)) {
             String clave = claveGrupo(parte);

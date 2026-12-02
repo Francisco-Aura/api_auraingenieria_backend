@@ -110,6 +110,7 @@ class TareaTiempoServiceTest {
         assertThat(corriendo.getFin()).isNotNull();
         assertThat(corriendo.getCierre()).isEqualTo(mt_TareaTramo.CIERRE_CAMBIO_TAREA);
         verify(tareaService, never()).cambiarEstado(any(), any());
+        // Un guardado para cerrar el tramo anterior y otro para abrir el nuevo
         verify(tramos, times(2)).save(any(mt_TareaTramo.class));
     }
 
@@ -141,6 +142,48 @@ class TareaTiempoServiceTest {
     }
 
     @Test
+    void pausar_con_instante_cierra_el_tramo_en_ese_momento() {
+        mt_Tarea t = tarea(10L, 7, enCurso);
+        LocalDateTime inicio = LocalDateTime.now().minusMinutes(60);
+        mt_TareaTramo corriendo = abierto(t, inicio);
+        when(tramos.buscarAbiertoBloqueando(7)).thenReturn(Optional.of(corriendo));
+        when(tramos.buscarAbierto(7)).thenReturn(Optional.empty());
+        java.time.Instant hace20 = java.time.Instant.now().minusSeconds(20 * 60);
+
+        servicio.pausar(7, 0, hace20);
+
+        assertThat(corriendo.getFin()).isBetween(LocalDateTime.now().minusMinutes(21), LocalDateTime.now().minusMinutes(19));
+        assertThat(corriendo.getCierre()).isEqualTo(mt_TareaTramo.CIERRE_MANUAL);
+    }
+
+    @Test
+    void pausar_con_un_instante_futuro_o_anterior_al_inicio_se_ajusta() {
+        mt_Tarea t = tarea(10L, 7, enCurso);
+        LocalDateTime inicio = LocalDateTime.now().minusMinutes(10);
+        mt_TareaTramo corriendo = abierto(t, inicio);
+        when(tramos.buscarAbiertoBloqueando(7)).thenReturn(Optional.of(corriendo));
+        when(tramos.buscarAbierto(7)).thenReturn(Optional.empty());
+
+        servicio.pausar(7, 0, java.time.Instant.now().minusSeconds(3 * 3600));
+
+        assertThat(corriendo.getFin()).isEqualTo(inicio);
+    }
+
+    @Test
+    void empezar_con_instante_abre_el_tramo_en_ese_momento() {
+        tarea(10L, 7, enCurso);
+        when(tramos.buscarAbiertoBloqueando(7)).thenReturn(Optional.empty());
+        when(tramos.buscarAbierto(7)).thenReturn(Optional.empty());
+        java.time.Instant hace15 = java.time.Instant.now().minusSeconds(15 * 60);
+
+        servicio.iniciar(10L, 7, hace15);
+
+        org.mockito.ArgumentCaptor<mt_TareaTramo> c = org.mockito.ArgumentCaptor.forClass(mt_TareaTramo.class);
+        verify(tramos).save(c.capture());
+        assertThat(c.getValue().getInicio()).isBetween(LocalDateTime.now().minusMinutes(16), LocalDateTime.now().minusMinutes(14));
+    }
+
+    @Test
     void pausar_por_inactividad_termina_el_tramo_cuando_dejo_de_haber_actividad() {
         mt_Tarea t = tarea(10L, 7, enCurso);
         LocalDateTime inicio = LocalDateTime.now().minusMinutes(30);
@@ -165,6 +208,106 @@ class TareaTiempoServiceTest {
         servicio.pausar(7, 3600);
 
         assertThat(corriendo.getFin()).isEqualTo(inicio);
+    }
+
+    private mt_TareaTramo cerradoPorInactividad(mt_Tarea t, LocalDateTime inicio, LocalDateTime fin) {
+        mt_TareaTramo tr = abierto(t, inicio);
+        tr.setFin(fin);
+        tr.setCierre(mt_TareaTramo.CIERRE_INACTIVIDAD);
+        when(tramos.buscarAbiertoBloqueando(7)).thenReturn(Optional.empty());
+        when(tramos.buscarAbierto(7)).thenReturn(Optional.empty());
+        when(tramos.ultimosCerrados(org.mockito.ArgumentMatchers.eq(7), org.mockito.ArgumentMatchers.any()))
+                .thenReturn(java.util.List.of(tr));
+        return tr;
+    }
+
+    @Test
+    void resolver_inactividad_trabajando_suma_el_tiempo_hasta_ahora() {
+        LocalDateTime inicio = LocalDateTime.now().minusMinutes(40);
+        mt_TareaTramo tr = cerradoPorInactividad(tarea(10L, 7, enCurso), inicio, inicio.plusMinutes(20));
+
+        servicio.resolverInactividad(7, "TRABAJANDO", null, null);
+
+        assertThat(Duration.between(inicio, tr.getFin()).toMinutes()).isBetween(39L, 40L);
+        assertThat(tr.getCierre()).isEqualTo(mt_TareaTramo.CIERRE_INACT_TRABAJO);
+    }
+
+    @Test
+    void resolver_inactividad_llamada_pasa_el_tiempo_a_otra_tarea_existente() {
+        LocalDateTime inicio = LocalDateTime.now().minusMinutes(40);
+        LocalDateTime fin = inicio.plusMinutes(20);
+        mt_TareaTramo tr = cerradoPorInactividad(tarea(10L, 7, enCurso), inicio, fin);
+        mt_Tarea destino = tarea(11L, 7, enCurso);
+
+        servicio.resolverInactividad(7, "LLAMADA", 11L, null);
+
+        assertThat(tr.getFin()).isEqualTo(fin);
+        assertThat(tr.getCierre()).isEqualTo(mt_TareaTramo.CIERRE_INACT_LLAMADA);
+        org.mockito.ArgumentCaptor<mt_TareaTramo> nuevo = org.mockito.ArgumentCaptor.forClass(mt_TareaTramo.class);
+        verify(tramos).save(nuevo.capture());
+        assertThat(nuevo.getValue().getTarea()).isSameAs(destino);
+        assertThat(nuevo.getValue().getInicio()).isEqualTo(fin);
+        assertThat(Duration.between(fin, nuevo.getValue().getFin()).toMinutes()).isBetween(19L, 20L);
+    }
+
+    @Test
+    void resolver_inactividad_llamada_puede_crear_una_tarea_nueva() {
+        LocalDateTime inicio = LocalDateTime.now().minusMinutes(40);
+        cerradoPorInactividad(tarea(10L, 7, enCurso), inicio, inicio.plusMinutes(20));
+        mt_Tarea nueva = tarea(12L, 7, enCurso);
+        api.aura.dto.modulo_tareas.TareaDTO creada = new api.aura.dto.modulo_tareas.TareaDTO();
+        creada.setId(12L);
+        when(tareaService.crear(any())).thenReturn(creada);
+
+        servicio.resolverInactividad(7, "LLAMADA", null, "  Llamada con cliente ");
+
+        org.mockito.ArgumentCaptor<api.aura.dto.modulo_tareas.TareaDTO> dto =
+                org.mockito.ArgumentCaptor.forClass(api.aura.dto.modulo_tareas.TareaDTO.class);
+        verify(tareaService).crear(dto.capture());
+        assertThat(dto.getValue().getTitulo()).isEqualTo("Llamada con cliente");
+        assertThat(dto.getValue().getUsuarioAsignadoId()).isEqualTo(7);
+        org.mockito.ArgumentCaptor<mt_TareaTramo> tramo = org.mockito.ArgumentCaptor.forClass(mt_TareaTramo.class);
+        verify(tramos).save(tramo.capture());
+        assertThat(tramo.getValue().getTarea()).isSameAs(nueva);
+    }
+
+    @Test
+    void resolver_inactividad_llamada_exige_tarea_y_solo_las_propias() {
+        LocalDateTime inicio = LocalDateTime.now().minusMinutes(40);
+        cerradoPorInactividad(tarea(10L, 7, enCurso), inicio, inicio.plusMinutes(20));
+        tarea(13L, 8, enCurso);
+
+        assertThatThrownBy(() -> servicio.resolverInactividad(7, "LLAMADA", null, " "))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> servicio.resolverInactividad(7, "LLAMADA", 13L, null))
+                .isInstanceOf(SecurityException.class);
+    }
+
+    @Test
+    void resolver_inactividad_bano_no_suma_el_tiempo() {
+        LocalDateTime inicio = LocalDateTime.now().minusMinutes(40);
+        LocalDateTime fin = inicio.plusMinutes(20);
+        mt_TareaTramo tr = cerradoPorInactividad(tarea(10L, 7, enCurso), inicio, fin);
+
+        servicio.resolverInactividad(7, "bano", null, null);
+
+        assertThat(tr.getFin()).isEqualTo(fin);
+        assertThat(tr.getCierre()).isEqualTo(mt_TareaTramo.CIERRE_INACT_BANO);
+    }
+
+    @Test
+    void resolver_inactividad_sin_inactividad_pendiente_falla() {
+        mt_TareaTramo tr = abierto(tarea(10L, 7, enCurso), LocalDateTime.now().minusHours(2));
+        tr.setFin(LocalDateTime.now().minusHours(1));
+        tr.setCierre(mt_TareaTramo.CIERRE_MANUAL);
+        when(tramos.buscarAbiertoBloqueando(7)).thenReturn(Optional.empty());
+        when(tramos.ultimosCerrados(org.mockito.ArgumentMatchers.eq(7), org.mockito.ArgumentMatchers.any()))
+                .thenReturn(java.util.List.of(tr));
+
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
+                () -> servicio.resolverInactividad(7, "TRABAJANDO", null, null));
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                () -> servicio.resolverInactividad(7, "otro", null, null));
     }
 
     @Test

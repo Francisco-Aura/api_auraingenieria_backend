@@ -39,10 +39,21 @@ public class TareaDTO {
     private String clienteRelacionadoNombre;
     private String clientePotencialNombre;
     private String cups;
+    /** Proyecto del Planificador del que viene la tarea; null en las tareas normales. */
+    private String proyectoId;
+    private String proyectoNombre;
+    /** Con valor, la tarea es la copia de una del Planificador: sus datos de proyecto no se editan aquí. */
+    private String tareaProyectoId;
     private Long categoriaId;
     private String categoriaNombre;
     private Long subcategoriaId;
     private String subcategoriaNombre;
+    private String subcategoriaCodigo;
+    /**
+     * Workmeter: tipo de trabajo de su subcategoría dentro de su categoría (GENERAL o EVENTUAL). Con GENERAL es trabajo repetitivo:
+     * una actividad que nunca se completa. Solo con workmeter.activo; si no, null.
+     */
+    private String tipoSubcategoria;
     private Boolean vencida;
     private Boolean fijada;
     private List<ComentarioDTO> comentarios;

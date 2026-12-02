@@ -23,6 +23,16 @@ public class mt_TareaTramo {
     public static final String CIERRE_CADUCADO = "CADUCADO";
     /** Pausa automática del Workmeter de escritorio: el fin es el momento en que dejó de haber actividad. */
     public static final String CIERRE_INACTIVIDAD = "INACTIVIDAD";
+    /** Respuestas del usuario al volver de una inactividad: trabajando y en llamada suman el tiempo; baño no. */
+    public static final String CIERRE_INACT_TRABAJO = "INACT_TRABAJO";
+    public static final String CIERRE_INACT_LLAMADA = "INACT_LLAMADA";
+    public static final String CIERRE_INACT_BANO = "INACT_BANO";
+    /** Llamada que la persona registró cuando ya había terminado: el tiempo de esos minutos pasa a las llamadas. */
+    public static final String CIERRE_LLAMADA = "LLAMADA";
+    /** Tramo modificado o creado al pasar minutos de una tarea a otra (un administrador). */
+    public static final String CIERRE_AJUSTE = "AJUSTE";
+    /** Tiempo añadido a mano por un administrador: el único que se puede quitar. */
+    public static final String CIERRE_ANADIDO = "ANADIDO";
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)

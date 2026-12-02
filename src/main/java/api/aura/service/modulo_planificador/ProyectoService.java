@@ -44,6 +44,7 @@ public class ProyectoService {
     private final EfectosCambioService efectosCambio;
     private final DocumentosService documentos;
     private final ContratoDocumentoService contratoDocumento;
+    private final EspejoTareasProyecto espejoTareas;
 
     // ------------------------------------------------------------------ lectura
 
@@ -136,6 +137,8 @@ public class ProyectoService {
         if (Boolean.TRUE.equals(cuerpo.get("contract_generated"))) {
             contratoDocumento.generarAlCrear(p);
         }
+        // Sus tareas también salen en la gestión de tareas (al confirmar el alta)
+        espejoTareas.pedir(p.getId());
         return Mapas.proyecto(p);
     }
 
@@ -179,6 +182,7 @@ public class ProyectoService {
         proyectos.save(p);
         tareas.saveAll(pasos);
         actividad.registrar(id, actor(), "structure", "Cargó los pasos de la plantilla", null, pasos.size() + " tareas");
+        espejoTareas.pedir(id);
         return Mapas.proyecto(p);
     }
 
@@ -253,6 +257,8 @@ public class ProyectoService {
         for (FacturacionService.Anotacion a : anotaciones) {
             actividad.registrar(id, actor, a.tipo(), a.resumen(), a.tarea(), a.detalle());
         }
+        // El nombre del proyecto va en el título de sus tareas y los cambios pueden crear, quitar o reabrir tareas
+        espejoTareas.pedir(id);
         return Mapas.proyecto(p);
     }
 
@@ -304,6 +310,8 @@ public class ProyectoService {
         // El registro de lo devuelto se va con el proyecto; el stock que sumó se queda: el material está en el almacén
         devoluciones.deleteByProyectoId(id);
         proyectos.delete(p);
+        // Sus tareas se quitan de la gestión de tareas (las que tienen tiempo, comentarios o archivos se conservan)
+        espejoTareas.pedir(id);
         Map<String, Object> r = new LinkedHashMap<>();
         r.put("id", id);
         return r;

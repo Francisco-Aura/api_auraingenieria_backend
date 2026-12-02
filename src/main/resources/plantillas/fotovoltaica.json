@@ -138,6 +138,7 @@
     },
     {
       "key": "licencia-obras",
+      "subcategory": "LIC",
       "name": "Solicitar licencia de obras / declaración responsable",
       "phase": "FASE 3 — Proyecto técnico y licencias",
       "department": "INGENIERÍA",
@@ -195,6 +196,7 @@
     },
     {
       "key": "pedidos-proveedores",
+      "subcategory": "PEDIDO",
       "dropbox_folder": "02_PROVEEDORES",
       "name": "Solicitar presupuestos a proveedores y realizar pedidos",
       "phase": "FASE 4 — Compras, proveedores y coordinación de obra",
@@ -676,6 +678,7 @@
     },
     {
       "key": "final-obra",
+      "subcategory": "FIN_OCA",
       "name": "Final de obra — tramitar ante ayuntamiento",
       "phase": "FASE 6 — Legalización y trámites",
       "department": "INGENIERÍA",

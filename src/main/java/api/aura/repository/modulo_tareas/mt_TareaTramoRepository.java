@@ -30,9 +30,16 @@ public interface mt_TareaTramoRepository extends JpaRepository<mt_TareaTramo, Lo
     @Query("SELECT t FROM mt_TareaTramo t JOIN FETCH t.tarea WHERE t.tarea.id = :tareaId")
     List<mt_TareaTramo> deLaTarea(@Param("tareaId") Long tareaId);
 
+    /** Si la tarea tiene algún tiempo cronometrado. */
+    boolean existsByTarea_Id(Long tareaId);
+
     /** Tramos que se solapan con [desde, hasta) (los abiertos cuentan hasta ahora). */
     @Query("SELECT t FROM mt_TareaTramo t JOIN FETCH t.tarea WHERE t.usuario.id = :usuarioId AND t.inicio < :hasta AND (t.fin IS NULL OR t.fin > :desde) ORDER BY t.inicio")
     List<mt_TareaTramo> solapados(@Param("usuarioId") Integer usuarioId, @Param("desde") LocalDateTime desde, @Param("hasta") LocalDateTime hasta);
+
+    /** Tramos de todos los usuarios que se solapan con [desde, hasta) (los abiertos cuentan hasta ahora). */
+    @Query("SELECT t FROM mt_TareaTramo t JOIN FETCH t.tarea WHERE t.inicio < :hasta AND (t.fin IS NULL OR t.fin > :desde)")
+    List<mt_TareaTramo> solapadosDeTodos(@Param("desde") LocalDateTime desde, @Param("hasta") LocalDateTime hasta);
 
     /** Cierra los tramos abiertos de una tarea (al completarla). */
     @Modifying(flushAutomatically = true, clearAutomatically = true)

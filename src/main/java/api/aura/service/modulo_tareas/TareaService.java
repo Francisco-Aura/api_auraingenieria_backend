@@ -27,6 +27,10 @@ import java.util.stream.Collectors;
 @Slf4j
 public class TareaService {
 
+    static final String MENSAJE_COMPLETADA_NO_SE_EDITA = "Una tarea completada no se puede editar: reábrela si hay que cambiarla";
+    static final String MENSAJE_GENERAL_NO_SE_COMPLETA = "Es trabajo general que perdura: no se completa, solo se le imputa tiempo";
+    static final String MENSAJE_COMPLETADA_NO_SE_ELIMINA = "Una tarea completada no se puede eliminar: es el registro de lo que se hizo";
+
     private final mt_TareaRepository tareaRepository;
     private final mt_TareaEstadoRepository estadoRepository;
     private final mt_CategoriaRepository categoriaRepository;
@@ -43,6 +47,10 @@ public class TareaService {
     /** Workmeter (cronómetro de tareas): solo en local. Ver workmeter.activo en application.properties. */
     @org.springframework.beans.factory.annotation.Value("${workmeter.activo:false}")
     private boolean workmeterActivo;
+
+    /** Tipo de trabajo de las subcategorías (Workmeter). Opcional: sin él, las tareas salen sin tipo. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private TiposSubcategoria tiposSubcategoria;
 
     public List<TareaDTO> obtenerTodas() {
         return tareaRepository.findAll().stream()
@@ -127,6 +135,31 @@ public class TareaService {
         return toDto(guardada, true);
     }
 
+    /**
+     * Copia de una tarea de un proyecto del Planificador: se guarda en el estado inicial y con su historial, sin avisar a nadie
+     * (el Planificador ya avisa por grupo, y una tarea por paso inundaría de avisos de asignación).
+     */
+    @Transactional
+    public mt_Tarea crearDeProyecto(mt_Tarea tarea) {
+        if (tarea.getEstado() == null) {
+            estadoRepository.findByEstadoFinalFalseOrderByOrdenAsc().stream().findFirst().ifPresent(tarea::setEstado);
+        }
+        LocalDateTime ahora = LocalDateTime.now();
+        if (tarea.getEstado() != null && Boolean.TRUE.equals(tarea.getEstado().getCuentaTiempo())) {
+            tarea.setFechaInicioProgreso(ahora);
+        }
+        mt_Tarea guardada = tareaRepository.save(tarea);
+        registrarHistorial(guardada, guardada.getEstado(), guardada.getUsuarioCreador(), ahora, null, "Creación de la tarea desde el Planificador");
+        return guardada;
+    }
+
+    /** Cambia el estado de la copia de una tarea del Planificador porque allí cambió; con su historial y sin avisos. */
+    @Transactional
+    public void cambiarEstadoDeProyecto(mt_Tarea tarea, mt_TareaEstado estado, String motivoBloqueo) {
+        aplicarCambioEstado(tarea, estado, null, motivoBloqueo, "Cambio hecho en el Planificador");
+        tareaRepository.save(tarea);
+    }
+
     @Transactional
     public TareaDTO actualizar(Long id, TareaDTO dto) {
         if (dto == null) {
@@ -137,6 +170,10 @@ public class TareaService {
         tareaRepository.bloquear(id);
         mt_Tarea tarea = tareaRepository.findById(id)
                 .orElseThrow(() -> new IllegalArgumentException("Tarea no encontrada"));
+        // Lo hecho no se reescribe: para cambiarla hay que reabrirla (cambio de estado)
+        if (valorEstadoFinal(tarea)) {
+            throw new IllegalArgumentException(MENSAJE_COMPLETADA_NO_SE_EDITA);
+        }
 
         // Guardar valores anteriores para detectar cambios
         Integer usuarioAsignadoAnterior = tarea.getUsuarioAsignado() != null ? tarea.getUsuarioAsignado().getId()
@@ -153,7 +190,10 @@ public class TareaService {
         Long categoriaAnterior = tarea.getCategoria() != null ? tarea.getCategoria().getId() : null;
         String categoriaNombreAnterior = tarea.getCategoria() != null ? tarea.getCategoria().getNombre() : null;
 
-        mt_Tarea actualizada = tareaRepository.save(mapearDesdeDto(tarea, dto, false));
+        mt_Tarea mapeada = mapearDesdeDto(tarea, dto, false);
+        // Si el formulario dejara la tarea en un estado final: el trabajo general no se completa (la transacción se deshace)
+        exigirNoEsTrabajoGeneralSiEsFinal(mapeada);
+        mt_Tarea actualizada = tareaRepository.save(mapeada);
 
         // Detectar cada cambio específico
         Integer usuarioAsignadoNuevo = actualizada.getUsuarioAsignado() != null
@@ -251,6 +291,20 @@ public class TareaService {
 
     @Transactional
     public void eliminar(Long id) {
+        // Una tarea completada es el registro de lo que se hizo: no se borra, ni siquiera un administrador
+        tareaRepository.findById(id).filter(this::valorEstadoFinal).ifPresent(t -> {
+            throw new IllegalArgumentException(MENSAJE_COMPLETADA_NO_SE_ELIMINA);
+        });
+        // La copia de una tarea del Planificador se quita allí: si no, volvería a aparecer en la siguiente sincronización
+        tareaRepository.findById(id).filter(t -> t.getTareaProyectoId() != null).ifPresent(t -> {
+            throw new IllegalArgumentException("Esta tarea es del proyecto «" + t.getProyectoNombre() + "»: se elimina en el Planificador");
+        });
+        eliminarDeProyecto(id);
+    }
+
+    /** Elimina la tarea con todo lo suyo sin mirar de dónde viene (la sincronización con el Planificador retira así sus copias). */
+    @Transactional
+    public void eliminarDeProyecto(Long id) {
         // La fila queda bloqueada: el aviso de vencimiento no puede colar un historial
         // o una notificación entre el borrado de estos y el de la tarea
         tareaRepository.bloquear(id);
@@ -294,11 +348,17 @@ public class TareaService {
         tareaRepository.bloquear(tareaId);
         mt_Tarea tarea = tareaRepository.findById(tareaId)
                 .orElseThrow(() -> new IllegalArgumentException("Tarea no encontrada"));
+        if (tarea.getTareaProyectoId() != null) {
+            throw new IllegalArgumentException("El estado de esta tarea se cambia en el Planificador");
+        }
         mt_TareaEstado estado = estadoRepository.findById(request.getEstadoId())
                 .orElseThrow(() -> new IllegalArgumentException("Estado no encontrado"));
 
         if (tarea.getEstado() != null && tarea.getEstado().getId().equals(estado.getId())) {
             return toDto(tarea, true);
+        }
+        if (Boolean.TRUE.equals(estado.getEstadoFinal()) && esTrabajoGeneral(tarea)) {
+            throw new IllegalArgumentException(MENSAJE_GENERAL_NO_SE_COMPLETA);
         }
 
         boolean eraFinal = valorEstadoFinal(tarea);
@@ -555,6 +615,19 @@ public class TareaService {
     }
 
     private mt_Tarea mapearDesdeDto(mt_Tarea tarea, TareaDTO dto, boolean esCreacion) {
+        if (!esCreacion && tarea.getTareaProyectoId() != null) {
+            // Copia de una tarea del Planificador: allí mandan el título, la descripción, las fechas, la categoría y el cliente; aquí
+            // solo se cambia lo propio de esta pantalla (quién la hace, la prioridad, los avisos y fijarla)
+            tarea.setPrioridad(Optional.ofNullable(dto.getPrioridad()).orElse(2));
+            tarea.setNotificar(Boolean.TRUE.equals(dto.getNotificar()));
+            tarea.setEnviarCorreo(Boolean.TRUE.equals(dto.getEnviarCorreo()));
+            tarea.setFijada(Boolean.TRUE.equals(dto.getFijada()));
+            tarea.setUsuarioAsignado(dto.getUsuarioAsignadoId() != null
+                    ? usuarioRepository.findById(dto.getUsuarioAsignadoId())
+                            .orElseThrow(() -> new IllegalArgumentException("Usuario asignado inexistente"))
+                    : null);
+            return tarea;
+        }
         tarea.setTitulo(dto.getTitulo());
         tarea.setDescripcion(dto.getDescripcion());
         tarea.setPrioridad(Optional.ofNullable(dto.getPrioridad()).orElse(2));
@@ -679,10 +752,18 @@ public class TareaService {
                         tarea.getClienteRelacionado() != null ? tarea.getClienteRelacionado().getNombre() : null)
                 .clientePotencialNombre(tarea.getClientePotencialNombre())
                 .cups(tarea.getCups())
+                .proyectoId(tarea.getProyectoId())
+                .proyectoNombre(tarea.getProyectoNombre())
+                .tareaProyectoId(tarea.getTareaProyectoId())
                 .categoriaId(tarea.getCategoria() != null ? tarea.getCategoria().getId() : null)
                 .categoriaNombre(tarea.getCategoria() != null ? tarea.getCategoria().getNombre() : null)
                 .subcategoriaId(tarea.getSubcategoria() != null ? tarea.getSubcategoria().getId() : null)
                 .subcategoriaNombre(tarea.getSubcategoria() != null ? tarea.getSubcategoria().getNombre() : null)
+                .subcategoriaCodigo(tarea.getSubcategoria() != null ? tarea.getSubcategoria().getCodigo() : null)
+                .tipoSubcategoria(workmeterActivo && tiposSubcategoria != null
+                        ? tiposSubcategoria.de(tarea.getCategoria() != null ? tarea.getCategoria().getId() : null,
+                                tarea.getSubcategoria() != null ? tarea.getSubcategoria().getId() : null)
+                        : null)
                 .vencida(esVencida(tarea, ahora))
                 .fijada(tarea.getFijada())
                 .comentarios(comentarios)
@@ -761,6 +842,18 @@ public class TareaService {
                 .nombre(subCategoria.getNombre())
                 .codigo(subCategoria.getCodigo())
                 .build();
+    }
+
+    /** Trabajo general (llamadas, incidencias de telemedida…): perdura, no se completa. Solo con el Workmeter activo. */
+    private boolean esTrabajoGeneral(mt_Tarea tarea) {
+        return workmeterActivo && tiposSubcategoria != null && tarea.getCategoria() != null && tarea.getSubcategoria() != null
+                && tiposSubcategoria.esGeneral(tarea.getCategoria().getId(), tarea.getSubcategoria().getId());
+    }
+
+    private void exigirNoEsTrabajoGeneralSiEsFinal(mt_Tarea tarea) {
+        if (valorEstadoFinal(tarea) && esTrabajoGeneral(tarea)) {
+            throw new IllegalArgumentException(MENSAJE_GENERAL_NO_SE_COMPLETA);
+        }
     }
 
     private void aplicarCambioEstado(mt_Tarea tarea, mt_TareaEstado nuevoEstado, Usuario usuarioAccion,

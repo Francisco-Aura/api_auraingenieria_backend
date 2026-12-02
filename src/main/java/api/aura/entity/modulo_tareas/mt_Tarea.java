@@ -100,6 +100,21 @@ public class mt_Tarea {
     @Column(name = "cups", length = 100)
     private String cups;
 
+    /** Proyecto del Planificador del que viene la tarea (y su nombre, para mostrarlo sin ir a buscarlo). Vacío en las tareas normales. */
+    @Column(name = "proyecto_id", length = 64)
+    private String proyectoId;
+
+    @Column(name = "proyecto_nombre")
+    private String proyectoNombre;
+
+    /**
+     * Tarea del proyecto de la que esta es la copia. Con valor, el Planificador manda: título, descripción, fechas, estado, categoría y
+     * cliente se leen de allí. Único: no puede haber dos copias de la misma tarea. Se vacía si la tarea del proyecto desaparece pero la
+     * copia se conserva porque tiene tiempo, comentarios o archivos.
+     */
+    @Column(name = "tarea_proyecto_id", length = 64, unique = true)
+    private String tareaProyectoId;
+
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "estado_id")
     private mt_TareaEstado estado;

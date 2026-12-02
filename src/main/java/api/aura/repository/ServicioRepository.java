@@ -12,6 +12,10 @@ import java.util.Set;
 @Repository
 public interface ServicioRepository extends JpaRepository<Servicio, Integer> {
     List<Servicio> findByClienteId(Integer clienteId);
+
+    /** Servicios cuyo periodo se solapa con [desde, hasta] (la baja se aplica al calcular). */
+    @Query("SELECT s FROM Servicio s JOIN FETCH s.cliente WHERE s.fechaInicioServicio <= :hasta AND s.fechaFinServicio >= :desde")
+    List<Servicio> vigentesEntre(@Param("desde") java.sql.Date desde, @Param("hasta") java.sql.Date hasta);
     List<Servicio> findByPuntoSuministroId(Integer puntoSuministroId);
 
     @Query("SELECT s FROM Servicio s LEFT JOIN FETCH s.cliente WHERE s.puntoSuministro.id = :id")

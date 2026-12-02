@@ -41,6 +41,7 @@ public class TareaProyectoService {
     private final AvisosService avisos;
     private final DropboxAlmacen dropbox;
     private final EntityManager em;
+    private final EspejoTareasProyecto espejoTareas;
 
     // ------------------------------------------------------------------ lectura
 
@@ -51,6 +52,7 @@ public class TareaProyectoService {
         List<pl_TareaProyecto> cambiadas = planificacion.prorrogarVencidas(delProyecto, LocalDate.now());
         if (!cambiadas.isEmpty()) {
             tareas.saveAll(cambiadas);
+            espejoTareas.pedir(proyectoId);  // las fechas prorrogadas también cambian en la gestión de tareas
         }
         return delProyecto.values().stream()
                 .sorted(Comparator.comparing(pl_TareaProyecto::getInicio).thenComparingInt(pl_TareaProyecto::getPosicion))
@@ -98,6 +100,7 @@ public class TareaProyectoService {
         tareas.save(t);
         actividad.registrar(proyectoId, actor(), "structure", "Añadió la tarea", t,
                 ActividadService.fecha(t.getInicio()) + " – " + ActividadService.fecha(t.getFin()));
+        espejoTareas.pedir(proyectoId);
         return Mapas.tarea(t);
     }
 
@@ -169,6 +172,7 @@ public class TareaProyectoService {
         int desplazadas = (int) cambiadas.stream().filter(x -> !x.getId().equals(t.getId())).count();
         actividad.registrarTodo(t.getProyectoId(), actor(), actividad.describirCambioTarea(antes, t, nombres, desplazadas), t);
         tareas.save(t);
+        espejoTareas.pedir(t.getProyectoId());
 
         if (!"done".equals(estadoPrevio) && "done".equals(t.getEstado())) {
             avisarSiguientes(t);
@@ -298,6 +302,7 @@ public class TareaProyectoService {
         actividad.registrarTodo(t.getProyectoId(), actor(), List.of(actividad.describirAdjunto("add", item, t)), t);
         iniciarSiPendiente(t, "aportar un elemento");
         tareas.save(t);
+        espejoTareas.pedir(t.getProyectoId());
         return Mapas.tarea(cerrarSiSeCumple(t, false));
     }
 
@@ -359,6 +364,7 @@ public class TareaProyectoService {
         actividad.registrarTodo(t.getProyectoId(), actor(), List.of(actividad.describirAdjunto("add", item, t)), t);
         iniciarSiPendiente(t, "aportar un archivo");
         tareas.save(t);
+        espejoTareas.pedir(t.getProyectoId());
         return Mapas.tarea(cerrarSiSeCumple(t, false));
     }
 
@@ -434,6 +440,7 @@ public class TareaProyectoService {
             }
         }
         tareas.delete(t);
+        espejoTareas.pedir(t.getProyectoId());
     }
 
     // ------------------------------------------------------------------ internos

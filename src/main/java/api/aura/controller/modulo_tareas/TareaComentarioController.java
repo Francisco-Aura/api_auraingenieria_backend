@@ -46,6 +46,21 @@ public class TareaComentarioController {
         }
     }
 
+    /** Fijar un comentario o cambiar sus archivos: solo su autor o un administrador. */
+    private void exigirAutorOAdmin(Integer autorId) {
+        Integer usuario = SesionActual.idRequerido();
+        if (!AuraUserHolder.esAdmin() && !usuario.equals(autorId)) {
+            throw new SecurityException("Solo el autor del comentario o un administrador puede hacerlo");
+        }
+    }
+
+    /** Igual que exigirAutorOAdmin para un adjunto; los adjuntos directos de la tarea no tienen autor de comentario. */
+    private void exigirAutorDelAdjunto(Long adjuntoId) {
+        if (comentarioService.esAdjuntoDeComentario(adjuntoId)) {
+            exigirAutorOAdmin(comentarioService.autorDelComentarioDelAdjunto(adjuntoId));
+        }
+    }
+
     @PostMapping
     public ComentarioDTO crear(@RequestBody ComentarioDTO dto) {
         // El autor es siempre el usuario de la sesión, no el usuarioId del cuerpo
@@ -96,6 +111,7 @@ public class TareaComentarioController {
     @PatchMapping("/{id}/fijado")
     public ComentarioDTO toggleFijado(@PathVariable Long id) {
         exigirVerTarea(comentarioService.tareaDelComentario(id));
+        exigirAutorOAdmin(comentarioService.autorDelComentario(id));
         return comentarioService.toggleFijado(id);
     }
 
@@ -148,6 +164,7 @@ public class TareaComentarioController {
     @DeleteMapping("/adjuntos/{adjuntoId}")
     public ResponseEntity<Void> eliminarAdjunto(@PathVariable Long adjuntoId) {
         exigirVerTarea(comentarioService.tareaDelAdjunto(adjuntoId));
+        exigirAutorDelAdjunto(adjuntoId);
         try {
             comentarioService.eliminarAdjunto(adjuntoId);
             return ResponseEntity.noContent().build();
@@ -162,6 +179,7 @@ public class TareaComentarioController {
             @PathVariable Long adjuntoId,
             @RequestParam("file") MultipartFile file) {
         exigirVerTarea(comentarioService.tareaDelAdjunto(adjuntoId));
+        exigirAutorDelAdjunto(adjuntoId);
         try {
             mt_Adjunto adjunto = comentarioService.actualizarAdjunto(adjuntoId, file);
 

@@ -9,4 +9,6 @@ import java.util.List;
 
 public interface mt_ComentarioRepository extends JpaRepository<mt_Comentario, Long> {
     List<mt_Comentario> findByTarea_IdOrderByFechaCreacionAsc(Long tareaId);
+
+    boolean existsByTarea_Id(Long tareaId);
 }

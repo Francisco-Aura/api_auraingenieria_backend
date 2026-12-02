@@ -1,0 +1,110 @@
+package api.aura.service.modulo_tareas;
+
+import api.aura.dto.modulo_tareas.ActividadDTO;
+import api.aura.dto.modulo_tareas.TareaDTO;
+import api.aura.entity.Cliente;
+import api.aura.entity.modulo_tareas.mt_Categoria;
+import api.aura.entity.modulo_tareas.mt_SubCategoria;
+import api.aura.entity.modulo_tareas.mt_Tarea;
+import api.aura.repository.ClienteRepository;
+import api.aura.repository.modulo_tareas.mt_CategoriaRepository;
+import api.aura.repository.modulo_tareas.mt_SubCategoriaRepository;
+import api.aura.repository.modulo_tareas.mt_TareaRepository;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import java.util.List;
+import java.util.concurrent.ConcurrentHashMap;
+
+/**
+ * Actividades: el trabajo que ocurre siempre (llamadas, incidencias, dudas de clientes...) no se crea a mano ni se completa. Cada persona
+ * tiene una tarea por categoría, subcategoría y cliente que se crea sola la primera vez que se usa y a la que se imputa tiempo. Así la
+ * medición sigue siendo por tarea y por cliente sin llenar el gestor de tareas repetidas.
+ */
+@Service
+@RequiredArgsConstructor
+@Transactional(readOnly = true)
+public class TareaActividadService {
+
+    private final mt_TareaRepository tareaRepository;
+    private final mt_CategoriaRepository categoriaRepository;
+    private final mt_SubCategoriaRepository subCategoriaRepository;
+    private final ClienteRepository clienteRepository;
+    private final TiposSubcategoria tipos;
+    private final TareaService tareaService;
+    private final PlatformTransactionManager transacciones;
+
+    /** Dos peticiones a la vez de la misma persona (un doble clic) no crean la actividad dos veces. */
+    private final ConcurrentHashMap<Integer, Object> cerrojos = new ConcurrentHashMap<>();
+
+    /** Las actividades que se pueden arrancar, por categoría: las subcategorías generales (repetitivas) de cada categoría activa. */
+    public List<ActividadDTO.PorCategoria> catalogo() {
+        return categoriaRepository.findByActivoTrueOrderByNombreAsc().stream()
+                .map(c -> new ActividadDTO.PorCategoria(c.getId(), c.getNombre(), c.getCodigo(),
+                        c.getSubcategorias().stream()
+                                .filter(s -> Boolean.TRUE.equals(s.getActivo()) && tipos.esGeneral(c.getId(), s.getId()))
+                                .sorted(java.util.Comparator.comparing(mt_SubCategoria::getNombre))
+                                .map(s -> new ActividadDTO.Actividad(s.getId(), s.getNombre(), s.getCodigo()))
+                                .toList()))
+                .filter(c -> !c.getActividades().isEmpty())
+                .toList();
+    }
+
+    /**
+     * La tarea de la persona para esa actividad y cliente (sin cliente si {@code clienteId} es nulo): la que ya tiene o una nueva.
+     * No arranca el cronómetro; eso lo hace quien llama. Sin transacción propia: la tarea nueva se confirma antes de soltar el cerrojo,
+     * y quien llega después la encuentra.
+     */
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public TareaDTO obtener(Integer usuarioId, Long categoriaId, Long subcategoriaId, Integer clienteId) {
+        if (categoriaId == null || subcategoriaId == null) {
+            throw new IllegalArgumentException("La categoría y la subcategoría de la actividad son obligatorias");
+        }
+        String titulo = new TransactionTemplate(transacciones).execute(s -> validar(categoriaId, subcategoriaId, clienteId));
+
+        synchronized (cerrojos.computeIfAbsent(usuarioId, k -> new Object())) {
+            List<mt_Tarea> existentes = tareaRepository.buscarActividad(usuarioId, categoriaId, subcategoriaId, clienteId);
+            if (!existentes.isEmpty()) {
+                return tareaService.obtenerPorId(existentes.get(0).getId());
+            }
+            TareaDTO dto = new TareaDTO();
+            dto.setTitulo(titulo);
+            dto.setUsuarioAsignadoId(usuarioId);
+            dto.setUsuarioCreadorId(usuarioId);
+            dto.setUsuarioAccionId(usuarioId);
+            dto.setCategoriaId(categoriaId);
+            dto.setSubcategoriaId(subcategoriaId);
+            dto.setClienteRelacionadoId(clienteId);
+            return tareaService.crear(dto);
+        }
+    }
+
+    /** Comprueba que la actividad existe y es persistente, y devuelve el título de la tarea que le toca. */
+    private String validar(Long categoriaId, Long subcategoriaId, Integer clienteId) {
+        mt_Categoria categoria = categoriaRepository.findById(categoriaId).orElseThrow(() -> new IllegalArgumentException("Categoría no encontrada"));
+        mt_SubCategoria subcategoria = subCategoriaRepository.findById(subcategoriaId)
+                .orElseThrow(() -> new IllegalArgumentException("Subcategoría no encontrada"));
+        if (!tipos.esGeneral(categoriaId, subcategoriaId)) {
+            throw new IllegalArgumentException("«" + subcategoria.getNombre() + "» en «" + categoria.getNombre()
+                    + "» no es una actividad: es un trabajo específico, con principio y fin");
+        }
+        if (subcategoria.getCategorias() != null && subcategoria.getCategorias().stream().noneMatch(c -> c.getId().equals(categoriaId))) {
+            throw new IllegalArgumentException("La subcategoría no pertenece a la categoría seleccionada");
+        }
+        Cliente cliente = null;
+        if (clienteId != null) {
+            cliente = clienteRepository.findById(clienteId).orElseThrow(() -> new IllegalArgumentException("Cliente inexistente"));
+        }
+        return titulo(subcategoria, cliente);
+    }
+
+    /** «Llamadas telefónicas · Cliente» o «Llamadas telefónicas · General» sin cliente. */
+    static String titulo(mt_SubCategoria subcategoria, Cliente cliente) {
+        String t = subcategoria.getNombre() + " · " + (cliente != null ? cliente.getNombre() : "General");
+        return t.length() > 200 ? t.substring(0, 200) : t;
+    }
+}

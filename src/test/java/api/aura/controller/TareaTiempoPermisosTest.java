@@ -19,7 +19,9 @@ import static org.mockito.Mockito.verify;
 class TareaTiempoPermisosTest {
 
     private final TareaTiempoService servicio = mock(TareaTiempoService.class);
-    private final TareaTiempoController controlador = new TareaTiempoController(servicio);
+    private final api.aura.service.modulo_tareas.TareaTiempoPresupuestoService presupuesto = mock(api.aura.service.modulo_tareas.TareaTiempoPresupuestoService.class);
+    private final TareaTiempoController controlador = new TareaTiempoController(servicio, mock(api.aura.service.modulo_tareas.TareaTiempoAnalisisService.class), presupuesto,
+            mock(api.aura.service.modulo_tareas.TareaActividadService.class), mock(api.aura.service.modulo_tareas.TareaLlamadaService.class));
     private final LocalDate hoy = LocalDate.now();
 
     @AfterEach
@@ -29,38 +31,68 @@ class TareaTiempoPermisosTest {
 
     @Test
     void sin_sesion_nada_funciona() {
-        assertThatThrownBy(() -> controlador.iniciar(1L)).isInstanceOf(ResponseStatusException.class);
-        assertThatThrownBy(() -> controlador.pausar(0)).isInstanceOf(ResponseStatusException.class);
+        assertThatThrownBy(() -> controlador.iniciar(1L, null)).isInstanceOf(ResponseStatusException.class);
+        assertThatThrownBy(() -> controlador.pausar(0, null)).isInstanceOf(ResponseStatusException.class);
         assertThatThrownBy(controlador::reanudar).isInstanceOf(ResponseStatusException.class);
+        assertThatThrownBy(controlador::volver).isInstanceOf(ResponseStatusException.class);
+        assertThatThrownBy(controlador::actividades).isInstanceOf(ResponseStatusException.class);
+        assertThatThrownBy(() -> controlador.iniciarLlamada(null)).isInstanceOf(ResponseStatusException.class);
+        assertThatThrownBy(() -> controlador.colgarLlamada(null)).isInstanceOf(ResponseStatusException.class);
+        assertThatThrownBy(() -> controlador.registrarLlamada(java.time.Instant.now().minusSeconds(60), java.time.Instant.now(), null)).isInstanceOf(ResponseStatusException.class);
+        assertThatThrownBy(() -> controlador.clienteDeLaLlamada(3)).isInstanceOf(ResponseStatusException.class);
+        assertThatThrownBy(() -> controlador.tareaDeLlamada(null)).isInstanceOf(ResponseStatusException.class);
+        assertThatThrownBy(() -> controlador.tareaDeActividad(1L, 2L, null)).isInstanceOf(ResponseStatusException.class);
         assertThatThrownBy(controlador::activo).isInstanceOf(ResponseStatusException.class);
-        assertThatThrownBy(() -> controlador.resumen(null, hoy, hoy)).isInstanceOf(ResponseStatusException.class);
+        assertThatThrownBy(() -> controlador.resumen(null, false, hoy, hoy)).isInstanceOf(ResponseStatusException.class);
     }
 
     @Test
     void las_acciones_usan_el_usuario_de_la_sesion() {
         AuraUserHolder.set(new UsuarioSesion(7, "Ana", 2));
 
-        controlador.iniciar(10L);
-        controlador.pausar(0);
+        controlador.iniciar(10L, null);
+        controlador.pausar(0, null);
 
-        verify(servicio).iniciar(10L, 7);
-        verify(servicio).pausar(7, 0);
+        verify(servicio).iniciar(10L, 7, null);
+        verify(servicio).pausar(7, 0, null);
     }
 
     @Test
     void un_usuario_ve_su_resumen_pero_no_el_de_otro() {
         AuraUserHolder.set(new UsuarioSesion(7, "Ana", 2));
 
-        assertThatCode(() -> controlador.resumen(null, hoy, hoy)).doesNotThrowAnyException();
-        assertThatCode(() -> controlador.resumen(7, hoy, hoy)).doesNotThrowAnyException();
-        assertThatThrownBy(() -> controlador.resumen(8, hoy, hoy)).isInstanceOf(SecurityException.class);
+        assertThatCode(() -> controlador.resumen(null, false, hoy, hoy)).doesNotThrowAnyException();
+        assertThatCode(() -> controlador.resumen(7, false, hoy, hoy)).doesNotThrowAnyException();
+        assertThatThrownBy(() -> controlador.resumen(8, false, hoy, hoy)).isInstanceOf(SecurityException.class);
+    }
+
+    @Test
+    void el_presupuesto_es_solo_de_administradores() {
+        AuraUserHolder.set(new UsuarioSesion(7, "Ana", 2));
+        assertThatThrownBy(() -> controlador.presupuesto(2026)).isInstanceOf(SecurityException.class);
+        org.mockito.Mockito.verifyNoInteractions(presupuesto);
+
+        AuraUserHolder.set(new UsuarioSesion(1, "Admin", 1));
+        assertThatCode(() -> controlador.presupuesto(2026)).doesNotThrowAnyException();
+        verify(presupuesto).calcular(2026);
     }
 
     @Test
     void un_administrador_ve_el_resumen_de_cualquiera() {
         AuraUserHolder.set(new UsuarioSesion(1, "Admin", 1));
 
-        assertThatCode(() -> controlador.resumen(8, hoy, hoy)).doesNotThrowAnyException();
+        assertThatCode(() -> controlador.resumen(8, false, hoy, hoy)).doesNotThrowAnyException();
         verify(servicio).resumen(8, hoy, hoy);
+    }
+
+    @Test
+    void el_resumen_de_todos_es_solo_de_administradores() {
+        AuraUserHolder.set(new UsuarioSesion(7, "Ana", 2));
+        assertThatThrownBy(() -> controlador.resumen(null, true, hoy, hoy)).isInstanceOf(SecurityException.class);
+        assertThatThrownBy(() -> controlador.analisis(null, true, hoy, hoy)).isInstanceOf(SecurityException.class);
+
+        AuraUserHolder.set(new UsuarioSesion(1, "Admin", 1));
+        assertThatCode(() -> controlador.resumen(null, true, hoy, hoy)).doesNotThrowAnyException();
+        verify(servicio).resumen(null, hoy, hoy);
     }
 }

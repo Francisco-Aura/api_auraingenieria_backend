@@ -1,6 +1,7 @@
 package api.aura.service.modulo_tareas;
 
 import api.aura.dto.modulo_tareas.CambioEstadoRequest;
+import api.aura.dto.modulo_tareas.TareaDTO;
 import api.aura.dto.modulo_tareas.TiempoDTO;
 import api.aura.entity.modulo_tareas.mt_Tarea;
 import api.aura.entity.modulo_tareas.mt_TareaEstado;
@@ -15,6 +16,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
@@ -44,10 +46,24 @@ public class TareaTiempoService {
     private final UsuarioRepository usuarioRepository;
     private final TareaService tareaService;
 
+    /** Tipo de trabajo de las subcategorías. Opcional: sin él, ninguna tarea se trata como actividad. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private TiposSubcategoria tiposSubcategoria;
+
     /** Empieza a contar en la tarea, parando la que corriera. Si ya corre en esa misma tarea no hace nada. */
     @Transactional
     public TiempoDTO.Estado iniciar(Long tareaId, Integer usuarioId) {
+        return iniciar(tareaId, usuarioId, null);
+    }
+
+    /**
+     * Como {@link #iniciar(Long, Integer)}, pero el tramo empieza en {@code instante} (el widget de escritorio envía lo que
+     * hizo sin conexión). Se ajusta a [fin del último tramo, ahora] y a un máximo de 24 h atrás.
+     */
+    @Transactional
+    public TiempoDTO.Estado iniciar(Long tareaId, Integer usuarioId, Instant instante) {
         LocalDateTime ahora = LocalDateTime.now();
+        LocalDateTime momento = momento(usuarioId, instante, ahora);
         tareaRepository.bloquear(tareaId);
         mt_Tarea tarea = tareaRepository.findById(tareaId)
                 .orElseThrow(() -> new IllegalArgumentException("Tarea no encontrada"));
@@ -64,12 +80,15 @@ public class TareaTiempoService {
             if (!terminado(actual, ahora) && actual.getTarea().getId().equals(tareaId)) {
                 return estado(usuarioId, ahora);
             }
-            cerrar(actual, ahora, mt_TareaTramo.CIERRE_CAMBIO_TAREA);
+            LocalDateTime corte = momento.isBefore(actual.getInicio()) ? actual.getInicio() : momento;
+            momento = corte;
+            cerrar(actual, corte, mt_TareaTramo.CIERRE_CAMBIO_TAREA);
             tramoRepository.flush();
         }
 
-        // Trabajar en una tarea la pone en curso (la misma regla que «Reanudar»)
-        if (tarea.getEstado() == null || !Boolean.TRUE.equals(tarea.getEstado().getCuentaTiempo())) {
+        // Trabajar en una tarea la pone en curso (la misma regla que «Reanudar»). La copia de una tarea del Planificador no: su estado
+        // lo decide el Planificador
+        if (tarea.getTareaProyectoId() == null && (tarea.getEstado() == null || !Boolean.TRUE.equals(tarea.getEstado().getCuentaTiempo()))) {
             mt_TareaEstado enCurso = estadoRepository.findByCuentaTiempoTrueAndEstadoFinalFalseOrderByOrdenAsc().stream()
                     .findFirst()
                     .orElseThrow(() -> new IllegalStateException("No hay un estado «en progreso» configurado"));
@@ -82,7 +101,7 @@ public class TareaTiempoService {
         tramoRepository.save(mt_TareaTramo.builder()
                 .tarea(tarea)
                 .usuario(usuarioRepository.getReferenceById(usuarioId))
-                .inicio(ahora)
+                .inicio(momento)
                 .build());
         tramoRepository.flush();
         return estado(usuarioId, ahora);
@@ -100,14 +119,22 @@ public class TareaTiempoService {
      */
     @Transactional
     public TiempoDTO.Estado pausar(Integer usuarioId, long inactivoSegundos) {
+        return pausar(usuarioId, inactivoSegundos, null);
+    }
+
+    /** Como {@link #pausar(Integer, long)}, con la pausa hecha en {@code instante} (sin conexión); mismos límites que al iniciar. */
+    @Transactional
+    public TiempoDTO.Estado pausar(Integer usuarioId, long inactivoSegundos, Instant instante) {
         LocalDateTime ahora = LocalDateTime.now();
+        LocalDateTime ref = momento(usuarioId, instante, ahora);
         long inactivo = Math.max(0, inactivoSegundos);
         tramoRepository.buscarAbiertoBloqueando(usuarioId).ifPresent(t -> {
+            LocalDateTime base = ref.isBefore(t.getInicio()) ? t.getInicio() : ref;
             if (inactivo == 0) {
-                cerrar(t, ahora, mt_TareaTramo.CIERRE_MANUAL);
+                cerrar(t, base, mt_TareaTramo.CIERRE_MANUAL);
                 return;
             }
-            LocalDateTime fin = ahora.minusSeconds(inactivo);
+            LocalDateTime fin = base.minusSeconds(inactivo);
             if (fin.isBefore(t.getInicio())) {
                 fin = t.getInicio();
             }
@@ -123,6 +150,81 @@ public class TareaTiempoService {
         return estado(usuarioId, ahora);
     }
 
+    /**
+     * Respuesta del usuario al volver de una inactividad ya pausada. TRABAJANDO suma el tiempo inactivo al mismo tramo y BANO
+     * lo deja fuera. LLAMADA lo suma, pero a otra tarea: una existente suya ({@code tareaId}) o una nueva que se crea con
+     * {@code tituloNueva}. Todo vale solo sobre el último tramo cerrado por inactividad y mientras no haya otro corriendo.
+     */
+    @Transactional
+    public TiempoDTO.Estado resolverInactividad(Integer usuarioId, String motivo, Long tareaId, String tituloNueva) {
+        String m = motivo == null ? "" : motivo.trim().toUpperCase();
+        if (!m.equals("TRABAJANDO") && !m.equals("LLAMADA") && !m.equals("BANO")) {
+            throw new IllegalArgumentException("Motivo no válido: use TRABAJANDO, LLAMADA o BANO");
+        }
+        boolean hayNueva = tituloNueva != null && !tituloNueva.isBlank();
+        if (m.equals("LLAMADA") && tareaId == null && !hayNueva) {
+            throw new IllegalArgumentException("Una llamada debe asignarse a una tarea existente o a una nueva");
+        }
+        LocalDateTime ahora = LocalDateTime.now();
+        if (tramoRepository.buscarAbiertoBloqueando(usuarioId).isPresent()) {
+            throw new IllegalStateException("Ya hay una tarea corriendo: no hay inactividad que resolver");
+        }
+        List<mt_TareaTramo> ultimos = tramoRepository.ultimosCerrados(usuarioId, PageRequest.of(0, 1));
+        if (ultimos.isEmpty() || !mt_TareaTramo.CIERRE_INACTIVIDAD.equals(ultimos.get(0).getCierre())) {
+            throw new IllegalStateException("No hay ninguna inactividad pendiente de resolver");
+        }
+        mt_TareaTramo t = ultimos.get(0);
+        if (m.equals("BANO")) {
+            t.setCierre(mt_TareaTramo.CIERRE_INACT_BANO);
+        } else if (m.equals("TRABAJANDO")) {
+            LocalDateTime nuevoFin = min(ahora, limiteCierre(t));
+            if (nuevoFin.isAfter(t.getFin())) {
+                t.setFin(nuevoFin);
+            }
+            t.setCierre(mt_TareaTramo.CIERRE_INACT_TRABAJO);
+        } else {
+            mt_Tarea destino = hayNueva ? crearTareaDeLlamada(usuarioId, tituloNueva.trim()) : tareaDeLlamada(tareaId, usuarioId);
+            LocalDateTime desde = t.getFin();
+            LocalDateTime hasta = min(ahora, desde.plusHours(MAX_HORAS_TRAMO));
+            t.setCierre(mt_TareaTramo.CIERRE_INACT_LLAMADA);
+            if (hasta.isAfter(desde)) {
+                tramoRepository.save(mt_TareaTramo.builder()
+                        .tarea(destino)
+                        .usuario(usuarioRepository.getReferenceById(usuarioId))
+                        .inicio(desde)
+                        .fin(hasta)
+                        .cierre(mt_TareaTramo.CIERRE_INACT_LLAMADA)
+                        .build());
+            }
+        }
+        tramoRepository.saveAndFlush(t);
+        return estado(usuarioId, ahora);
+    }
+
+    private mt_Tarea tareaDeLlamada(Long tareaId, Integer usuarioId) {
+        mt_Tarea tarea = tareaRepository.findById(tareaId)
+                .orElseThrow(() -> new IllegalArgumentException("Tarea no encontrada"));
+        if (tarea.getUsuarioAsignado() == null || !usuarioId.equals(tarea.getUsuarioAsignado().getId())) {
+            throw new SecurityException("Solo se puede asignar tiempo a las tareas asignadas a uno mismo");
+        }
+        if (completada(tarea)) {
+            throw new IllegalStateException("La tarea ya está completada");
+        }
+        return tarea;
+    }
+
+    /** Crea la tarea de la llamada, asignada a quien la hizo. */
+    private mt_Tarea crearTareaDeLlamada(Integer usuarioId, String titulo) {
+        TareaDTO dto = new TareaDTO();
+        dto.setTitulo(titulo);
+        dto.setUsuarioAsignadoId(usuarioId);
+        dto.setUsuarioCreadorId(usuarioId);
+        dto.setUsuarioAccionId(usuarioId);
+        TareaDTO creada = tareaService.crear(dto);
+        return tareaRepository.findById(creada.getId())
+                .orElseThrow(() -> new IllegalStateException("No se pudo crear la tarea"));
+    }
+
     /** Vuelve a la última tarea con la que se trabajó. Si ya hay una corriendo no hace nada. */
     @Transactional
     public TiempoDTO.Estado reanudar(Integer usuarioId) {
@@ -136,13 +238,61 @@ public class TareaTiempoService {
         return iniciar(actual.getUltimaTareaId(), usuarioId);
     }
 
+    /**
+     * Vuelve a lo que se estaba haciendo antes de la tarea de ahora (la que corre o, si no corre ninguna, la última). Pensado para
+     * después de una llamada: se salta las actividades y vuelve a la última tarea normal. Si la de ahora no es una actividad, vuelve
+     * a la tarea distinta anterior. Solo mira lo trabajado en las últimas {@link #MAX_HORAS_TRAMO} horas.
+     */
+    @Transactional
+    public TiempoDTO.Estado volver(Integer usuarioId) {
+        return volver(usuarioId, null);
+    }
+
+    /** Como {@link #volver(Integer)}, con la vuelta hecha en {@code instante} (sin conexión); mismos límites que al iniciar. */
+    @Transactional
+    public TiempoDTO.Estado volver(Integer usuarioId, Instant instante) {
+        LocalDateTime ahora = LocalDateTime.now();
+        List<mt_TareaTramo> recientes = tramoRepository.ultimosCerrados(usuarioId, PageRequest.of(0, 50));
+        Optional<mt_TareaTramo> abierto = tramoRepository.buscarAbierto(usuarioId);
+        Long actualId = abierto.map(t -> t.getTarea().getId())
+                .orElse(recientes.isEmpty() ? null : recientes.get(0).getTarea().getId());
+        boolean actualEsActividad = abierto.map(t -> esActividad(t.getTarea()))
+                .orElse(!recientes.isEmpty() && esActividad(recientes.get(0).getTarea()));
+        LocalDateTime desde = ahora.minusHours(MAX_HORAS_TRAMO);
+        Long destino = null;
+        for (mt_TareaTramo t : recientes) {
+            mt_Tarea tarea = t.getTarea();
+            if (t.getFin() == null || t.getFin().isBefore(desde)) {
+                break;
+            }
+            if (tarea.getId().equals(actualId) || completada(tarea)
+                    || tarea.getUsuarioAsignado() == null || !usuarioId.equals(tarea.getUsuarioAsignado().getId())) {
+                continue;
+            }
+            if (actualEsActividad && esActividad(tarea)) {
+                continue;
+            }
+            destino = tarea.getId();
+            break;
+        }
+        if (destino == null) {
+            throw new IllegalStateException("No hay ninguna tarea anterior a la que volver");
+        }
+        return iniciar(destino, usuarioId, instante);
+    }
+
+    private boolean esActividad(mt_Tarea tarea) {
+        return tiposSubcategoria != null && tarea.getCategoria() != null && tarea.getSubcategoria() != null
+                && tiposSubcategoria.esGeneral(tarea.getCategoria().getId(), tarea.getSubcategoria().getId());
+    }
+
     /** Estado actual. Cierra por el camino el tramo olvidado o el de una tarea ya completada. */
     @Transactional
     public TiempoDTO.Estado estadoActual(Integer usuarioId) {
         return estado(usuarioId, LocalDateTime.now());
     }
 
-    /** Tiempo trabajado entre dos fechas (inclusivas), por tarea. */
+    /** Tiempo trabajado entre dos fechas (inclusivas), por tarea. Con {@code usuarioId} nulo, el de todos los trabajadores. */
     public TiempoDTO.Resumen resumen(Integer usuarioId, LocalDate desde, LocalDate hasta) {
         if (desde == null || hasta == null || hasta.isBefore(desde)) {
             throw new IllegalArgumentException("El rango de fechas no es válido");
@@ -157,7 +307,7 @@ public class TareaTiempoService {
         Map<Long, String> titulos = new LinkedHashMap<>();
         Map<LocalDate, Long> porDia = new TreeMap<>();
         long total = 0;
-        for (mt_TareaTramo t : tramoRepository.solapados(usuarioId, ini, fin)) {
+        for (mt_TareaTramo t : usuarioId != null ? tramoRepository.solapados(usuarioId, ini, fin) : tramoRepository.solapadosDeTodos(ini, fin)) {
             long seg = segundosEn(t, ini, fin, ahora);
             if (seg <= 0) {
                 continue;
@@ -219,7 +369,7 @@ public class TareaTiempoService {
     }
 
     /** Hasta cuándo puede llegar un tramo abierto: su máximo, o antes si la tarea se completó. */
-    private static LocalDateTime limiteCierre(mt_TareaTramo t) {
+    static LocalDateTime limiteCierre(mt_TareaTramo t) {
         LocalDateTime max = t.getInicio().plusHours(MAX_HORAS_TRAMO);
         mt_Tarea tarea = t.getTarea();
         if (!completada(tarea)) {
@@ -240,6 +390,25 @@ public class TareaTiempoService {
                 .mapToLong(t -> segundosEn(t, desde, hasta, ahora))
                 .filter(s -> s > 0)
                 .sum();
+    }
+
+    /** Instante de una acción: el recibido (hecho sin conexión) acotado entre el último tramo cerrado y ahora, y 24 h atrás como mucho. */
+    private LocalDateTime momento(Integer usuarioId, Instant instante, LocalDateTime ahora) {
+        if (instante == null) {
+            return ahora;
+        }
+        LocalDateTime m = LocalDateTime.ofInstant(instante, java.time.ZoneId.systemDefault());
+        LocalDateTime minimo = ahora.minusHours(24);
+        if (m.isAfter(ahora)) {
+            m = ahora;
+        } else if (m.isBefore(minimo)) {
+            m = minimo;
+        }
+        List<mt_TareaTramo> ultimo = tramoRepository.ultimosCerrados(usuarioId, org.springframework.data.domain.PageRequest.of(0, 1));
+        if (!ultimo.isEmpty() && ultimo.get(0).getFin() != null && m.isBefore(ultimo.get(0).getFin())) {
+            m = ultimo.get(0).getFin();
+        }
+        return m;
     }
 
     /** Un tramo abierto que ya no debería seguir corriendo (olvidado o de una tarea completada). */

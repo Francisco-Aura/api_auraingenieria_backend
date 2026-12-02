@@ -93,6 +93,11 @@ public class pl_TareaProyecto {
     @Column(name = "cambios_revisados", nullable = false)
     private List<String> cambiosRevisados = new ArrayList<>();
 
+    /** Código de la subcategoría de Fotovoltaicas de la gestión de tareas (la fija la plantilla); vacío = la que corresponde a su fase. */
+    @org.hibernate.annotations.ColumnDefault("''")
+    @Column(name = "subcategoria", nullable = false, length = 20)
+    private String subcategoria = "";
+
     /** Si es la tarea de facturar un pago del contrato (Fase 5). */
     @Column(name = "etapa_pago")
     private Integer etapaPago;
