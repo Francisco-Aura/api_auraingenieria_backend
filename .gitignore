@@ -62,3 +62,6 @@ src/main/resources/BBDD/Backup_*.sql
 
 ### Scripts de despliegue/empaquetado (solo en local, nunca a git) ###
 scripts/
+
+### Datos de ejemplo locales (llevan la contraseña de prueba: nunca a git) ###
+datos_demo/

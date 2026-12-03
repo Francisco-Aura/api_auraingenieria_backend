@@ -17,6 +17,7 @@ import java.time.LocalDate;
 public class TareaTiempoController {
 
     private final TareaTiempoService tiempoService;
+    private final api.aura.service.modulo_tareas.TareaService tareaService;
     private final api.aura.service.modulo_tareas.TareaTiempoAnalisisService analisisService;
     private final api.aura.service.modulo_tareas.TareaTiempoPresupuestoService presupuestoService;
     private final api.aura.service.modulo_tareas.TareaActividadService actividadService;
@@ -102,6 +103,30 @@ public class TareaTiempoController {
     public api.aura.dto.modulo_tareas.TareaDTO tareaDeActividad(@RequestParam Long categoriaId, @RequestParam Long subcategoriaId,
                                                                  @RequestParam(required = false) Integer clienteId) {
         return actividadService.obtener(SesionActual.idRequerido(), categoriaId, subcategoriaId, clienteId);
+    }
+
+    /** El tiempo de una tarea mes a mes. La ve quien puede ver la tarea. */
+    @GetMapping("/meses/{tareaId}")
+    public java.util.List<TiempoDTO.PorMes> porMeses(@PathVariable Long tareaId) {
+        Integer usuario = SesionActual.idRequerido();
+        if (!api.aura.config.AuraUserHolder.esAdmin() && !tareaService.puedeVerTarea(tareaId, usuario)) {
+            throw new SecurityException("No tiene acceso a esta tarea");
+        }
+        return tiempoService.porMeses(tareaId);
+    }
+
+    /** Quién ha dedicado tiempo a las actividades internas: los seis meses que acaban en el de {@code hasta}. Solo administradores. */
+    @GetMapping("/internas")
+    public java.util.List<TiempoDTO.InternaPorMes> internas(@RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate hasta) {
+        SesionActual.exigirAdmin();
+        return tiempoService.internasPorMes(java.time.YearMonth.from(hasta), 6);
+    }
+
+    /** El tiempo dedicado a cada cliente: los seis meses que acaban en el de {@code hasta}. Solo administradores. */
+    @GetMapping("/clientes")
+    public java.util.List<TiempoDTO.ClientePorMes> clientes(@RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate hasta) {
+        SesionActual.exigirAdmin();
+        return tiempoService.clientesPorMes(java.time.YearMonth.from(hasta), 6);
     }
 
     @GetMapping("/activo")

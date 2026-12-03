@@ -38,6 +38,10 @@ public class TareaCupsService {
     private final UsuarioRepository usuarioRepository;
     private final PuntoSuministroRepository puntoSuministroRepository;
 
+    /** Para saber si la tarea es una repetitiva compartida. */
+    @org.springframework.beans.factory.annotation.Autowired
+    private TareaService tareaService;
+
     /** CUPS marcados en la tarea, los más recientes primero. */
     public List<TareaCupsDTO.Marca> listar(Long tareaId) {
         existe(tareaId);
@@ -79,7 +83,8 @@ public class TareaCupsService {
     @Transactional
     public List<TareaCupsDTO.Marca> marcar(Long tareaId, Integer usuarioId, boolean admin, List<String> cups) {
         mt_Tarea tarea = existe(tareaId);
-        if (!admin && (tarea.getUsuarioAsignado() == null || !usuarioId.equals(tarea.getUsuarioAsignado().getId()))) {
+        boolean suya = tarea.getUsuarioAsignado() != null && usuarioId.equals(tarea.getUsuarioAsignado().getId());
+        if (!admin && !suya && !(tareaService != null && tareaService.esCompartida(tarea))) {
             throw new SecurityException("Solo se pueden anotar CUPS en las tareas asignadas a uno mismo");
         }
         if (cups == null || cups.isEmpty()) {

@@ -30,6 +30,10 @@ public interface mt_TareaTramoRepository extends JpaRepository<mt_TareaTramo, Lo
     @Query("SELECT t FROM mt_TareaTramo t JOIN FETCH t.tarea WHERE t.tarea.id = :tareaId")
     List<mt_TareaTramo> deLaTarea(@Param("tareaId") Long tareaId);
 
+    /** Los tramos de varias tareas en una sola consulta, para las listas. */
+    @Query("SELECT t FROM mt_TareaTramo t JOIN FETCH t.tarea WHERE t.tarea.id IN :tareaIds")
+    List<mt_TareaTramo> deLasTareas(@Param("tareaIds") java.util.Collection<Long> tareaIds);
+
     /** Si la tarea tiene algún tiempo cronometrado. */
     boolean existsByTarea_Id(Long tareaId);
 

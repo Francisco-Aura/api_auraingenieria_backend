@@ -53,6 +53,10 @@ public interface ClienteRepository extends JpaRepository<Cliente, Integer> {
     """)
     Page<Cliente> buscarPorTermino(@Param("termino") String termino, Pageable pageable);
 
+    /** Los clientes registrados con ese CIF, sin mirar mayúsculas, espacios, puntos ni guiones ({@code cif} llega ya así). */
+    @Query("SELECT c FROM Cliente c WHERE UPPER(REPLACE(REPLACE(REPLACE(c.cif, ' ', ''), '.', ''), '-', '')) = :cif")
+    List<Cliente> buscarPorCifNormalizado(@Param("cif") String cif);
+
     /**
      * Columnas que usa el informe «Contactos de clientes». Con findAll() se cargaba
      * cada cliente entero (notas, IBAN, credenciales...) y su usuario asignado para

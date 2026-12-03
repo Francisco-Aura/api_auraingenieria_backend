@@ -17,7 +17,9 @@ import java.io.IOException;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.stream.Collectors;
 
@@ -52,14 +54,66 @@ public class TareaService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private TiposSubcategoria tiposSubcategoria;
 
+    /** CIF de los clientes potenciales (Workmeter). Opcional, como el anterior. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private TareaPotencialService potenciales;
+
     public List<TareaDTO> obtenerTodas() {
-        return tareaRepository.findAll().stream()
-                .map(tarea -> toDto(tarea, false)).collect(Collectors.toList());
+        return aDtos(tareaRepository.findAll());
     }
 
+    /** Las asignadas a la persona y, con el Workmeter, las repetitivas compartidas, que son de todos. */
     public List<TareaDTO> obtenerPorUsuario(Integer usuarioId) {
-        return tareaRepository.findByUsuarioAsignado_Id(usuarioId).stream()
-                .map(tarea -> toDto(tarea, false)).collect(Collectors.toList());
+        List<mt_Tarea> asignadas = tareaRepository.findByUsuarioAsignado_Id(usuarioId);
+        if (!workmeterActivo) {
+            return aDtos(asignadas);
+        }
+        LocalDateTime ahora = LocalDateTime.now();
+        Long corriendo = tramoRepository.buscarAbierto(usuarioId)
+                .filter(t -> !TareaTiempoService.terminado(t, ahora))
+                .map(t -> t.getTarea().getId())
+                .orElse(null);
+        List<mt_Tarea> compartidas = tareaRepository.findByUsuarioAsignadoIsNullAndTareaProyectoIdIsNull().stream()
+                .filter(this::esCompartida)
+                .toList();
+        List<mt_Tarea> todas = new ArrayList<>(asignadas);
+        todas.addAll(compartidas);
+        List<TareaDTO> dtos = aDtos(todas);
+        // En su lista, «en curso» en una compartida es su cronómetro, no el de otra persona en la misma tarea,
+        // y además del tiempo de todos recibe el suyo del mes
+        LocalDateTime mes = ahora.toLocalDate().withDayOfMonth(1).atStartOfDay();
+        Map<Long, List<mt_TareaTramo>> propios = tramoRepository.solapados(usuarioId, mes, mes.plusMonths(1)).stream()
+                .collect(Collectors.groupingBy(t -> t.getTarea().getId()));
+        dtos.subList(asignadas.size(), dtos.size()).forEach(dto -> {
+            dto.setCronometroActivo(dto.getId().equals(corriendo));
+            dto.setTiempoCronometroMesPropioSegundos(TareaTiempoService.segundosDelMes(propios.getOrDefault(dto.getId(), List.of()), ahora));
+        });
+        return dtos;
+    }
+
+    /** Tarea repetitiva sin persona asignada: la ve, la cronometra y le anota CUPS cualquiera. */
+    public boolean esCompartida(mt_Tarea tarea) {
+        return tarea != null && tarea.getUsuarioAsignado() == null && tarea.getTareaProyectoId() == null && esTrabajoGeneral(tarea);
+    }
+
+    @Transactional(readOnly = true)
+    public boolean esCompartida(Long tareaId) {
+        return tareaRepository.findById(tareaId).map(this::esCompartida).orElse(false);
+    }
+
+    /** Actividad interna del Workmeter (reuniones, bancos…): trabajo continuo que no va por clientes. */
+    public boolean esActividadInterna(mt_Tarea tarea) {
+        return tarea != null && tarea.getTareaProyectoId() == null && esTrabajoGeneral(tarea)
+                && TareaClasificacionService.esInterna(tarea.getCategoria());
+    }
+
+    /** Alta de una tarea repetitiva compartida, creada sola (servicio contratado o actividad interna): con su historial y sin avisar a nadie. */
+    @Transactional
+    public mt_Tarea crearCompartida(mt_Tarea tarea, String origen) {
+        estadoRepository.findByEstadoFinalFalseOrderByOrdenAsc().stream().findFirst().ifPresent(tarea::setEstado);
+        mt_Tarea guardada = tareaRepository.save(tarea);
+        registrarHistorial(guardada, guardada.getEstado(), null, LocalDateTime.now(), null, origen);
+        return guardada;
     }
 
     /**
@@ -85,13 +139,11 @@ public class TareaService {
     }
 
     public List<TareaDTO> obtenerPorCliente(Integer clienteId) {
-        return tareaRepository.findByClienteRelacionado_Id(clienteId).stream()
-                .map(tarea -> toDto(tarea, false)).collect(Collectors.toList());
+        return aDtos(tareaRepository.findByClienteRelacionado_Id(clienteId));
     }
 
     public List<TareaDTO> obtenerIncidenciasPorCliente(Integer clienteId) {
-        return tareaRepository.findIncidenciasByClienteId(clienteId).stream()
-                .map(tarea -> toDto(tarea, false)).collect(Collectors.toList());
+        return aDtos(tareaRepository.findIncidenciasByClienteId(clienteId));
     }
 
     public TareaDTO obtenerPorId(Long id) {
@@ -117,6 +169,15 @@ public class TareaService {
             throw new IllegalArgumentException("El título de la tarea es obligatorio");
         }
         mt_Tarea tarea = mapearDesdeDto(new mt_Tarea(), dto, true);
+        // El trabajo continuo es uno por tipo y cliente (o sin cliente) para todos: no se abre otro igual a mano
+        if (esTrabajoGeneral(tarea) && tarea.getClientePotencialNombre() == null) {
+            Cliente cliente = tarea.getClienteRelacionado();
+            if (!tareaRepository.buscarCompartida(tarea.getCategoria().getId(), tarea.getSubcategoria().getId(),
+                    cliente != null ? cliente.getId() : null).isEmpty()) {
+                throw new IllegalArgumentException("«" + tarea.getSubcategoria().getNombre() + "»" + (cliente != null ? " de " + cliente.getNombre() : "")
+                        + " ya está en Trabajo continuo, abierta para todos: no hace falta crearla");
+            }
+        }
         if (tarea.getEstado() == null) {
             estadoRepository.findByEstadoFinalFalseOrderByOrdenAsc().stream().findFirst()
                     .ifPresent(tarea::setEstado);
@@ -126,6 +187,9 @@ public class TareaService {
             tarea.setFechaInicioProgreso(ahora);
         }
         mt_Tarea guardada = tareaRepository.save(tarea);
+        if (conCif()) {
+            potenciales.guardar(guardada, dto.getClientePotencialCif(), null);
+        }
         Integer usuarioAccionId = dto.getUsuarioAccionId() != null ? dto.getUsuarioAccionId() : dto.getUsuarioCreadorId();
         registrarHistorial(guardada, guardada.getEstado(),
                 obtenerUsuarioAccion(usuarioAccionId, guardada.getUsuarioCreador()),
@@ -190,10 +254,14 @@ public class TareaService {
         Long categoriaAnterior = tarea.getCategoria() != null ? tarea.getCategoria().getId() : null;
         String categoriaNombreAnterior = tarea.getCategoria() != null ? tarea.getCategoria().getNombre() : null;
 
+        String potencialAnterior = tarea.getClientePotencialNombre();
         mt_Tarea mapeada = mapearDesdeDto(tarea, dto, false);
         // Si el formulario dejara la tarea en un estado final: el trabajo general no se completa (la transacción se deshace)
         exigirNoEsTrabajoGeneralSiEsFinal(mapeada);
         mt_Tarea actualizada = tareaRepository.save(mapeada);
+        if (conCif()) {
+            potenciales.guardar(actualizada, dto.getClientePotencialCif(), potencialAnterior);
+        }
 
         // Detectar cada cambio específico
         Integer usuarioAsignadoNuevo = actualizada.getUsuarioAsignado() != null
@@ -383,8 +451,7 @@ public class TareaService {
 
     public List<TareaDTO> obtenerVencidas() {
         LocalDateTime ahora = LocalDateTime.now();
-        return tareaRepository.findByEstado_EstadoFinalFalseAndFechaVencimientoBefore(ahora)
-                .stream().map(tarea -> toDto(tarea, false)).collect(Collectors.toList());
+        return aDtos(tareaRepository.findByEstado_EstadoFinalFalseAndFechaVencimientoBefore(ahora));
     }
 
     public List<TareaDTO> obtenerVencenHoy(Integer usuarioId, Integer nivelAcceso) {
@@ -398,7 +465,7 @@ public class TareaService {
             tareas = tareaRepository.findByUsuarioAsignado_IdAndEstado_EstadoFinalFalseAndFechaVencimientoBetween(usuarioId, inicioDia, finDia);
         }
 
-        return tareas.stream().map(tarea -> toDto(tarea, false)).collect(Collectors.toList());
+        return aDtos(tareas);
     }
 
     /** Horizonte máximo de «por vencer» (10 años): cualquier uso real queda muy por debajo. */
@@ -414,8 +481,7 @@ public class TareaService {
         int diasAcotados = Math.min(dias, MAX_DIAS_POR_VENCER);
         LocalDateTime desde = LocalDateTime.now();
         LocalDateTime hasta = LocalDate.now().plusDays(diasAcotados).atTime(23, 59, 59);
-        return tareaRepository.findByEstado_EstadoFinalFalseAndFechaVencimientoBetween(desde, hasta)
-                .stream().map(tarea -> toDto(tarea, false)).collect(Collectors.toList());
+        return aDtos(tareaRepository.findByEstado_EstadoFinalFalseAndFechaVencimientoBetween(desde, hasta));
     }
 
     public EstadisticasTareasDTO obtenerEstadisticas(Integer usuarioId) {
@@ -429,7 +495,8 @@ public class TareaService {
         List<mt_Tarea> tareas;
         if (nivelAcceso != null && nivelAcceso == 1) {
             log.debug("Nivel 1 detectado - mostrando TODAS las tareas");
-            tareas = tareaRepository.findAll();
+            // Las repetitivas compartidas no son trabajo pendiente de nadie: no cuentan ni como pendientes ni como sin asignar
+            tareas = tareaRepository.findAll().stream().filter(t -> !esCompartida(t)).collect(Collectors.toList());
         } else {
             tareas = tareaRepository.findByUsuarioAsignado_Id(usuarioId);
         }
@@ -699,20 +766,57 @@ public class TareaService {
         } else {
             tarea.setSubcategoria(null);
         }
+        // El trabajo continuo lo puede hacer cualquiera: venga lo que venga, no se asigna a nadie
+        if (esTrabajoGeneral(tarea)) {
+            tarea.setUsuarioAsignado(null);
+        }
         return tarea;
     }
 
+    /** Una lista de tareas. Con el Workmeter, los tiempos y los CIF de todas se leen en una sola consulta cada uno. */
+    private List<TareaDTO> aDtos(List<mt_Tarea> tareas) {
+        if (!workmeterActivo || tareas.isEmpty()) {
+            return tareas.stream().map(tarea -> toDto(tarea, false, List.of())).collect(Collectors.toList());
+        }
+        Map<Long, List<mt_TareaTramo>> tramos = tramoRepository.deLasTareas(tareas.stream().map(mt_Tarea::getId).toList())
+                .stream().collect(Collectors.groupingBy(t -> t.getTarea().getId()));
+        return ponerCifs(tareas.stream()
+                .map(tarea -> toDto(tarea, false, tramos.getOrDefault(tarea.getId(), List.of())))
+                .collect(Collectors.toList()));
+    }
+
     private TareaDTO toDto(mt_Tarea tarea, boolean includeComentarios) {
+        List<mt_TareaTramo> tramos = workmeterActivo && tarea.getId() != null ? tramoRepository.deLaTarea(tarea.getId()) : List.of();
+        TareaDTO dto = toDto(tarea, includeComentarios, tramos);
+        ponerCifs(List.of(dto));
+        return dto;
+    }
+
+    private boolean conCif() {
+        return workmeterActivo && potenciales != null;
+    }
+
+    private List<TareaDTO> ponerCifs(List<TareaDTO> dtos) {
+        if (conCif()) {
+            List<TareaDTO> dePotenciales = dtos.stream().filter(d -> d.getId() != null && d.getClientePotencialNombre() != null).toList();
+            Map<Long, String> cifs = potenciales.cifs(dePotenciales.stream().map(TareaDTO::getId).toList());
+            dePotenciales.forEach(d -> d.setClientePotencialCif(cifs.get(d.getId())));
+        }
+        return dtos;
+    }
+
+    private TareaDTO toDto(mt_Tarea tarea, boolean includeComentarios, List<mt_TareaTramo> tramos) {
         LocalDateTime ahora = LocalDateTime.now();
         List<ComentarioDTO> comentarios = includeComentarios && tarea.getId() != null
                 ? comentarioService.obtenerPorTarea(tarea.getId())
                 : List.of();
         long duracionActiva = calcularDuracionActiva(tarea, ahora);
         Long tiempoCronometro = null;
+        Long tiempoDelMes = null;
         Boolean cronometroActivo = null;
         if (workmeterActivo && tarea.getId() != null) {
-            List<mt_TareaTramo> tramos = tramoRepository.deLaTarea(tarea.getId());
             tiempoCronometro = TareaTiempoService.segundosTotales(tramos, ahora);
+            tiempoDelMes = TareaTiempoService.segundosDelMes(tramos, ahora);
             cronometroActivo = tramos.stream().anyMatch(t -> t.getFin() == null && !TareaTiempoService.terminado(t, ahora));
         }
         Long duracionTotal = tarea.getFechaCreacion() == null ? null : calcularDuracionTotal(tarea, ahora);
@@ -764,11 +868,13 @@ public class TareaService {
                         ? tiposSubcategoria.de(tarea.getCategoria() != null ? tarea.getCategoria().getId() : null,
                                 tarea.getSubcategoria() != null ? tarea.getSubcategoria().getId() : null)
                         : null)
+                .actividadInterna(esActividadInterna(tarea) ? Boolean.TRUE : null)
                 .vencida(esVencida(tarea, ahora))
                 .fijada(tarea.getFijada())
                 .comentarios(comentarios)
                 .duracionActivaSegundos(duracionActiva)
                 .tiempoCronometroSegundos(tiempoCronometro)
+                .tiempoCronometroMesSegundos(tiempoDelMes)
                 .cronometroActivo(cronometroActivo)
                 .duracionTotalSegundos(duracionTotal)
                 .tiempoBloqueadoSegundos(tiempoBloqueado)
@@ -949,6 +1055,9 @@ public class TareaService {
                 .subcategoria(tarea.getSubcategoria())
                 .build();
         mt_Tarea guardada = tareaRepository.save(nueva);
+        if (conCif()) {
+            potenciales.copiar(tarea.getId(), guardada.getId());
+        }
         registrarHistorial(guardada, inicial, usuarioAccion, LocalDateTime.now(), null,
                 MARCA_REPETICION + tarea.getId());
         notificacionService.notificarAsignacion(guardada, usuarioAccion != null ? usuarioAccion.getId() : null);
@@ -959,11 +1068,14 @@ public class TareaService {
             return null;
         }
         String periodo = repetir.trim().toLowerCase(java.util.Locale.ROOT);
-        return java.util.Set.of("diario", "semanal", "mensual", "anual").contains(periodo) ? periodo : null;
+        return java.util.Set.of("diario", "semanal").contains(periodo) || MESES_DEL_PERIODO.containsKey(periodo) ? periodo : null;
     }
 
+    /** Cuántos meses avanza cada periodo que se mide en meses. */
+    private static final java.util.Map<String, Integer> MESES_DEL_PERIODO = java.util.Map.of("mensual", 1, "trimestral", 3, "semestral", 6, "anual", 12);
+
     /**
-     * Fecha siguiente de la serie. En las mensuales y anuales se respeta el día de la
+     * Fecha siguiente de la serie. En las que avanzan por meses (de mensual a anual) se respeta el día de la
      * serie: una tarea del 31 pasa al 28 de febrero y vuelve al 31 en marzo (antes se
      * quedaba en el 28 para siempre); una del 29 de febrero vuelve al 29 en bisiesto.
      */
@@ -971,9 +1083,7 @@ public class TareaService {
         return switch (periodo) {
             case "diario" -> fecha.plusDays(1);
             case "semanal" -> fecha.plusWeeks(1);
-            case "mensual" -> conDia(fecha.plusMonths(1), diaDeLaSerie);
-            case "anual" -> conDia(fecha.plusYears(1), diaDeLaSerie);
-            default -> null;
+            default -> MESES_DEL_PERIODO.containsKey(periodo) ? conDia(fecha.plusMonths(MESES_DEL_PERIODO.get(periodo)), diaDeLaSerie) : null;
         };
     }
 
@@ -982,7 +1092,7 @@ public class TareaService {
     }
 
     /**
-     * Día del mes de la serie (solo cuenta en las mensuales y anuales). Una fecha en el
+     * Día del mes de la serie (solo cuenta en las que avanzan por meses). Una fecha en el
      * último día de su mes puede venir recortada (el 30 de abril de una tarea del 31) y una
      * del 28, además, haberse quedado así con la versión anterior: en esos dos casos se
      * sigue hacia atrás la cadena de repeticiones mientras los días no bajen y se toma el
@@ -994,7 +1104,7 @@ public class TareaService {
             java.util.function.Function<mt_Tarea, LocalDateTime> fechaDe,
             java.util.Map<Long, java.util.Optional<mt_Tarea>> anteriores) {
         int dia = base.getDayOfMonth();
-        if (!"mensual".equals(periodo) && !"anual".equals(periodo)) return dia;
+        if (!MESES_DEL_PERIODO.containsKey(periodo)) return dia;
         mt_Tarea actual = tarea;
         LocalDateTime fecha = base;
         for (int saltos = 0; saltos < 60 && dia < 31 && puedeEstarRecortada(fecha); saltos++) {
@@ -1005,8 +1115,7 @@ public class TareaService {
             if (fechaAnterior.getDayOfMonth() < fecha.getDayOfMonth()) break;
             // Solo se sigue si esta fecha pudo salir sola de la anterior (mismo mes y sin bajar
             // del día que daba la versión de antes). Si no, alguien la puso a mano: manda ella
-            java.time.LocalDate generada = "anual".equals(periodo)
-                    ? fechaAnterior.toLocalDate().plusYears(1) : fechaAnterior.toLocalDate().plusMonths(1);
+            java.time.LocalDate generada = fechaAnterior.toLocalDate().plusMonths(MESES_DEL_PERIODO.get(periodo));
             if (!java.time.YearMonth.from(generada).equals(java.time.YearMonth.from(fecha))
                     || fecha.getDayOfMonth() < generada.getDayOfMonth()) break;
             dia = Math.max(dia, fechaAnterior.getDayOfMonth());

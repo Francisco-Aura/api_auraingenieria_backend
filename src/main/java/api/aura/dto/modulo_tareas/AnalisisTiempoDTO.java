@@ -12,6 +12,23 @@ public final class AnalisisTiempoDTO {
     private AnalisisTiempoDTO() {
     }
 
+    /** Lo que una persona ha dedicado en el periodo a un tipo de trabajo de un cliente (o a uno sin cliente). */
+    @Getter
+    @AllArgsConstructor
+    public static class Dedicacion {
+        private final String categoria;
+        private final String tipo;
+        /** Null sin cliente o en un cliente potencial. */
+        private final Integer clienteId;
+        /** Null sin cliente. */
+        private final String cliente;
+        /** CIF de un cliente potencial identificado; null en el resto. */
+        private final String cif;
+        private final Integer usuarioId;
+        private final String persona;
+        private final long segundos;
+    }
+
     @Getter
     @AllArgsConstructor
     public static class PorCategoria {
@@ -89,6 +106,7 @@ public final class AnalisisTiempoDTO {
         private final List<PorDia> dias;
         /** Tiempo de cada trabajador con actividad en el rango, de más a menos. */
         private final List<PorTrabajador> trabajadores;
+        private final List<Dedicacion> dedicacion;
     }
 
     /** Horas de un trabajador en un cliente, con la parte del ingreso del cliente que le toca por horas trabajadas. */

@@ -20,7 +20,8 @@ class TareaTiempoPermisosTest {
 
     private final TareaTiempoService servicio = mock(TareaTiempoService.class);
     private final api.aura.service.modulo_tareas.TareaTiempoPresupuestoService presupuesto = mock(api.aura.service.modulo_tareas.TareaTiempoPresupuestoService.class);
-    private final TareaTiempoController controlador = new TareaTiempoController(servicio, mock(api.aura.service.modulo_tareas.TareaTiempoAnalisisService.class), presupuesto,
+    private final api.aura.service.modulo_tareas.TareaService tareas = mock(api.aura.service.modulo_tareas.TareaService.class);
+    private final TareaTiempoController controlador = new TareaTiempoController(servicio, tareas, mock(api.aura.service.modulo_tareas.TareaTiempoAnalisisService.class), presupuesto,
             mock(api.aura.service.modulo_tareas.TareaActividadService.class), mock(api.aura.service.modulo_tareas.TareaLlamadaService.class));
     private final LocalDate hoy = LocalDate.now();
 
@@ -43,7 +44,28 @@ class TareaTiempoPermisosTest {
         assertThatThrownBy(() -> controlador.tareaDeLlamada(null)).isInstanceOf(ResponseStatusException.class);
         assertThatThrownBy(() -> controlador.tareaDeActividad(1L, 2L, null)).isInstanceOf(ResponseStatusException.class);
         assertThatThrownBy(controlador::activo).isInstanceOf(ResponseStatusException.class);
+        assertThatThrownBy(() -> controlador.porMeses(1L)).isInstanceOf(ResponseStatusException.class);
         assertThatThrownBy(() -> controlador.resumen(null, false, hoy, hoy)).isInstanceOf(ResponseStatusException.class);
+    }
+
+    @Test
+    void el_desglose_de_actividades_internas_por_persona_es_solo_de_administradores() {
+        assertThatThrownBy(() -> controlador.internas(hoy)).isInstanceOf(ResponseStatusException.class);
+        AuraUserHolder.set(new UsuarioSesion(7, "Ana", 2));
+        assertThatThrownBy(() -> controlador.internas(hoy)).isInstanceOf(SecurityException.class);
+        AuraUserHolder.set(new UsuarioSesion(1, "Fran", 1));
+        assertThatCode(() -> controlador.internas(hoy)).doesNotThrowAnyException();
+        verify(servicio).internasPorMes(java.time.YearMonth.from(hoy), 6);
+    }
+
+    @Test
+    void el_tiempo_por_cliente_es_solo_de_administradores() {
+        assertThatThrownBy(() -> controlador.clientes(hoy)).isInstanceOf(ResponseStatusException.class);
+        AuraUserHolder.set(new UsuarioSesion(7, "Ana", 2));
+        assertThatThrownBy(() -> controlador.clientes(hoy)).isInstanceOf(SecurityException.class);
+        AuraUserHolder.set(new UsuarioSesion(1, "Fran", 1));
+        assertThatCode(() -> controlador.clientes(hoy)).doesNotThrowAnyException();
+        verify(servicio).clientesPorMes(java.time.YearMonth.from(hoy), 6);
     }
 
     @Test
@@ -64,6 +86,17 @@ class TareaTiempoPermisosTest {
         assertThatCode(() -> controlador.resumen(null, false, hoy, hoy)).doesNotThrowAnyException();
         assertThatCode(() -> controlador.resumen(7, false, hoy, hoy)).doesNotThrowAnyException();
         assertThatThrownBy(() -> controlador.resumen(8, false, hoy, hoy)).isInstanceOf(SecurityException.class);
+    }
+
+    @Test
+    void el_tiempo_por_meses_lo_ve_quien_ve_la_tarea() {
+        AuraUserHolder.set(new UsuarioSesion(7, "Ana", 2));
+        org.mockito.Mockito.when(tareas.puedeVerTarea(10L, 7)).thenReturn(true);
+
+        assertThatCode(() -> controlador.porMeses(10L)).doesNotThrowAnyException();
+        assertThatThrownBy(() -> controlador.porMeses(11L)).isInstanceOf(SecurityException.class);
+        verify(servicio).porMeses(10L);
+        org.mockito.Mockito.verifyNoMoreInteractions(servicio);
     }
 
     @Test

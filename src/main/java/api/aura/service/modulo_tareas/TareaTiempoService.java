@@ -19,6 +19,8 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.YearMonth;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -67,7 +69,7 @@ public class TareaTiempoService {
         tareaRepository.bloquear(tareaId);
         mt_Tarea tarea = tareaRepository.findById(tareaId)
                 .orElseThrow(() -> new IllegalArgumentException("Tarea no encontrada"));
-        if (tarea.getUsuarioAsignado() == null || !usuarioId.equals(tarea.getUsuarioAsignado().getId())) {
+        if (!puedeTrabajar(tarea, usuarioId)) {
             throw new SecurityException("Solo se puede controlar el tiempo de las tareas asignadas a uno mismo");
         }
         if (tarea.getEstado() != null && Boolean.TRUE.equals(tarea.getEstado().getEstadoFinal())) {
@@ -87,8 +89,8 @@ public class TareaTiempoService {
         }
 
         // Trabajar en una tarea la pone en curso (la misma regla que «Reanudar»). La copia de una tarea del Planificador no: su estado
-        // lo decide el Planificador
-        if (tarea.getTareaProyectoId() == null && (tarea.getEstado() == null || !Boolean.TRUE.equals(tarea.getEstado().getCuentaTiempo()))) {
+        // lo decide el Planificador. Una compartida tampoco: la usan varias personas a la vez y su estado no es de ninguna
+        if (tarea.getTareaProyectoId() == null && !tareaService.esCompartida(tarea) && (tarea.getEstado() == null || !Boolean.TRUE.equals(tarea.getEstado().getCuentaTiempo()))) {
             mt_TareaEstado enCurso = estadoRepository.findByCuentaTiempoTrueAndEstadoFinalFalseOrderByOrdenAsc().stream()
                     .findFirst()
                     .orElseThrow(() -> new IllegalStateException("No hay un estado «en progreso» configurado"));
@@ -204,7 +206,7 @@ public class TareaTiempoService {
     private mt_Tarea tareaDeLlamada(Long tareaId, Integer usuarioId) {
         mt_Tarea tarea = tareaRepository.findById(tareaId)
                 .orElseThrow(() -> new IllegalArgumentException("Tarea no encontrada"));
-        if (tarea.getUsuarioAsignado() == null || !usuarioId.equals(tarea.getUsuarioAsignado().getId())) {
+        if (!puedeTrabajar(tarea, usuarioId)) {
             throw new SecurityException("Solo se puede asignar tiempo a las tareas asignadas a uno mismo");
         }
         if (completada(tarea)) {
@@ -265,8 +267,7 @@ public class TareaTiempoService {
             if (t.getFin() == null || t.getFin().isBefore(desde)) {
                 break;
             }
-            if (tarea.getId().equals(actualId) || completada(tarea)
-                    || tarea.getUsuarioAsignado() == null || !usuarioId.equals(tarea.getUsuarioAsignado().getId())) {
+            if (tarea.getId().equals(actualId) || completada(tarea) || !puedeTrabajar(tarea, usuarioId)) {
                 continue;
             }
             if (actualEsActividad && esActividad(tarea)) {
@@ -279,6 +280,11 @@ public class TareaTiempoService {
             throw new IllegalStateException("No hay ninguna tarea anterior a la que volver");
         }
         return iniciar(destino, usuarioId, instante);
+    }
+
+    /** Se trabaja en las tareas propias y en las repetitivas compartidas. */
+    private boolean puedeTrabajar(mt_Tarea tarea, Integer usuarioId) {
+        return tarea.getUsuarioAsignado() != null ? usuarioId.equals(tarea.getUsuarioAsignado().getId()) : tareaService.esCompartida(tarea);
     }
 
     private boolean esActividad(mt_Tarea tarea) {
@@ -384,8 +390,104 @@ public class TareaTiempoService {
 
     /** Segundos totales de los tramos de una tarea (el abierto cuenta hasta ahora o hasta su límite). */
     static long segundosTotales(List<mt_TareaTramo> tramos, LocalDateTime ahora) {
-        LocalDateTime desde = LocalDateTime.of(2000, 1, 1, 0, 0);
-        LocalDateTime hasta = LocalDateTime.of(2999, 12, 31, 0, 0);
+        return segundosEnPeriodo(tramos, LocalDateTime.of(2000, 1, 1, 0, 0), LocalDateTime.of(2999, 12, 31, 0, 0), ahora);
+    }
+
+    /** Segundos de los tramos de una tarea dentro del mes de {@code ahora}. */
+    static long segundosDelMes(List<mt_TareaTramo> tramos, LocalDateTime ahora) {
+        YearMonth mes = YearMonth.from(ahora);
+        return segundosEnPeriodo(tramos, inicioDe(mes), inicioDe(mes.plusMonths(1)), ahora);
+    }
+
+    /** El tiempo de una tarea mes a mes (de todas las personas), del más reciente al más antiguo; solo los meses con tiempo. */
+    public List<TiempoDTO.PorMes> porMeses(Long tareaId) {
+        LocalDateTime ahora = LocalDateTime.now();
+        Map<YearMonth, Long> meses = new TreeMap<>(Comparator.reverseOrder());
+        for (mt_TareaTramo t : tramoRepository.deLaTarea(tareaId)) {
+            LocalDateTime fin = t.getFin() != null ? t.getFin() : min(ahora, limiteCierre(t));
+            // Un tramo que cruza el cambio de mes reparte su tiempo entre los dos
+            for (YearMonth mes = YearMonth.from(t.getInicio()); !mes.isAfter(YearMonth.from(fin)); mes = mes.plusMonths(1)) {
+                long seg = segundosEn(t, inicioDe(mes), inicioDe(mes.plusMonths(1)), ahora);
+                if (seg > 0) {
+                    meses.merge(mes, seg, Long::sum);
+                }
+            }
+        }
+        return meses.entrySet().stream().map(e -> new TiempoDTO.PorMes(e.getKey().toString(), e.getValue())).toList();
+    }
+
+    /** El tiempo de las actividades internas por actividad, persona y mes, en los {@code meses} que acaban en {@code ultimo}. */
+    public List<TiempoDTO.InternaPorMes> internasPorMes(YearMonth ultimo, int meses) {
+        record Clave(String actividad, Integer usuarioId, String persona) {
+        }
+        return sumarPorMes(ultimo, meses, tareaService::esActividadInterna,
+                t -> new Clave(t.getTarea().getSubcategoria().getNombre(), t.getUsuario().getId(), t.getUsuario().getNombre()))
+                .entrySet().stream()
+                .map(e -> new TiempoDTO.InternaPorMes(e.getKey().de().actividad(), e.getKey().de().usuarioId(), e.getKey().de().persona(),
+                        e.getKey().mes().toString(), e.getValue()))
+                .toList();
+    }
+
+    /** CIF de los clientes potenciales. Opcional: sin él, cada potencial es su nombre. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private TareaPotencialService potenciales;
+
+    /** El tiempo dedicado a cada cliente por tipo de trabajo, persona y mes, en los {@code meses} que acaban en {@code ultimo}. */
+    public List<TiempoDTO.ClientePorMes> clientesPorMes(YearMonth ultimo, int meses) {
+        record Clave(Integer clienteId, String cliente, String cif, String categoria, String tipo, Integer usuarioId, String persona) {
+        }
+        Map<Long, TareaPotencialService.Identidad> identidades = potenciales != null ? potenciales.identidades() : Map.of();
+        return sumarPorMes(ultimo, meses,
+                tarea -> tarea.getClienteRelacionado() != null || tarea.getClientePotencialNombre() != null,
+                t -> {
+                    mt_Tarea tarea = t.getTarea();
+                    var cliente = tarea.getClienteRelacionado();
+                    var potencial = cliente == null ? identidades.get(tarea.getId()) : null;
+                    return new Clave(cliente != null ? cliente.getId() : null,
+                            cliente != null ? cliente.getNombre() : potencial != null ? potencial.nombre() : tarea.getClientePotencialNombre(),
+                            potencial != null ? potencial.cif() : null,
+                            tarea.getCategoria() != null ? tarea.getCategoria().getNombre() : "Sin categoría",
+                            tarea.getSubcategoria() != null ? tarea.getSubcategoria().getNombre() : "Sin tipo",
+                            t.getUsuario().getId(), t.getUsuario().getNombre());
+                })
+                .entrySet().stream()
+                .map(e -> {
+                    Clave c = e.getKey().de();
+                    return new TiempoDTO.ClientePorMes(c.clienteId(), c.cliente(), c.categoria(), c.tipo(), c.usuarioId(), c.persona(),
+                            e.getKey().mes().toString(), e.getValue(), c.cif());
+                })
+                .toList();
+    }
+
+    private record EnMes<K>(K de, YearMonth mes) {
+    }
+
+    /** Suma por mes, y por lo que diga {@code clave}, los tramos de todas las personas en las tareas que cumplen {@code incluir}. */
+    private <K> Map<EnMes<K>, Long> sumarPorMes(YearMonth ultimo, int meses, java.util.function.Predicate<mt_Tarea> incluir,
+                                                java.util.function.Function<mt_TareaTramo, K> clave) {
+        YearMonth primero = ultimo.minusMonths(meses - 1L);
+        LocalDateTime ahora = LocalDateTime.now();
+        Map<EnMes<K>, Long> suma = new LinkedHashMap<>();
+        for (mt_TareaTramo t : tramoRepository.solapadosDeTodos(inicioDe(primero), inicioDe(ultimo.plusMonths(1)))) {
+            if (!incluir.test(t.getTarea())) {
+                continue;
+            }
+            K de = clave.apply(t);
+            for (YearMonth mes = primero; !mes.isAfter(ultimo); mes = mes.plusMonths(1)) {
+                long seg = segundosEn(t, inicioDe(mes), inicioDe(mes.plusMonths(1)), ahora);
+                if (seg > 0) {
+                    suma.merge(new EnMes<>(de, mes), seg, Long::sum);
+                }
+            }
+        }
+        return suma;
+    }
+
+    private static LocalDateTime inicioDe(YearMonth mes) {
+        return mes.atDay(1).atStartOfDay();
+    }
+
+    private static long segundosEnPeriodo(List<mt_TareaTramo> tramos, LocalDateTime desde, LocalDateTime hasta, LocalDateTime ahora) {
         return tramos.stream()
                 .mapToLong(t -> segundosEn(t, desde, hasta, ahora))
                 .filter(s -> s > 0)

@@ -39,6 +39,44 @@ public final class TiempoDTO {
 
     @Getter
     @AllArgsConstructor
+    public static class PorMes {
+        /** Año y mes: «2026-12». */
+        private final String mes;
+        private final long segundos;
+    }
+
+    /** Lo que una persona ha dedicado en un mes a una actividad interna (reuniones, bancos…). */
+    @Getter
+    @AllArgsConstructor
+    public static class InternaPorMes {
+        private final String actividad;
+        private final Integer usuarioId;
+        private final String persona;
+        /** Año y mes: «2026-12». */
+        private final String mes;
+        private final long segundos;
+    }
+
+    /** Lo que una persona ha dedicado en un mes a un tipo de trabajo de un cliente. */
+    @Getter
+    @AllArgsConstructor
+    public static class ClientePorMes {
+        /** Null en un cliente potencial (sin registrar). */
+        private final Integer clienteId;
+        private final String cliente;
+        private final String categoria;
+        private final String tipo;
+        private final Integer usuarioId;
+        private final String persona;
+        /** Año y mes: «2026-12». */
+        private final String mes;
+        private final long segundos;
+        /** CIF de un cliente potencial identificado; null en el resto. */
+        private final String cif;
+    }
+
+    @Getter
+    @AllArgsConstructor
     public static class PorDia {
         private final java.time.LocalDate fecha;
         private final long segundos;

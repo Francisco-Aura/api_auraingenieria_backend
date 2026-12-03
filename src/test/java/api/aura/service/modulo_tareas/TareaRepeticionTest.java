@@ -161,6 +161,26 @@ class TareaRepeticionTest {
     }
 
     @Test
+    void una_tarea_trimestral_avanza_tres_meses_y_conserva_su_dia() {
+        List<LocalDateTime> fechas = completarSerie(
+                tareaQueVence("Revision trimestral", "trimestral", LocalDateTime.of(2026, 11, 30, 18, 0)), 3);
+
+        assertThat(fechas).containsExactly(
+                LocalDateTime.of(2026, 11, 30, 18, 0), LocalDateTime.of(2027, 2, 28, 18, 0),
+                LocalDateTime.of(2027, 5, 30, 18, 0), LocalDateTime.of(2027, 8, 30, 18, 0));
+    }
+
+    @Test
+    void una_tarea_semestral_avanza_seis_meses_y_vuelve_al_31() {
+        List<LocalDateTime> fechas = completarSerie(
+                tareaQueVence("Informe semestral", "semestral", LocalDateTime.of(2026, 8, 31, 9, 0)), 3);
+
+        assertThat(fechas).containsExactly(
+                LocalDateTime.of(2026, 8, 31, 9, 0), LocalDateTime.of(2027, 2, 28, 9, 0),
+                LocalDateTime.of(2027, 8, 31, 9, 0), LocalDateTime.of(2028, 2, 29, 9, 0));
+    }
+
+    @Test
     void una_tarea_anual_del_29_de_febrero_vuelve_al_29_en_bisiesto() {
         List<LocalDateTime> fechas = completarSerie(
                 tareaQueVence("Aniversario bisiesto", "anual", LocalDateTime.of(2028, 2, 29, 10, 0)), 4);

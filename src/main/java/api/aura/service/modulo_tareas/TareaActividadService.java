@@ -21,9 +21,9 @@ import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Actividades: el trabajo que ocurre siempre (llamadas, incidencias, dudas de clientes...) no se crea a mano ni se completa. Cada persona
- * tiene una tarea por categoría, subcategoría y cliente que se crea sola la primera vez que se usa y a la que se imputa tiempo. Así la
- * medición sigue siendo por tarea y por cliente sin llenar el gestor de tareas repetidas.
+ * Actividades: el trabajo que ocurre siempre (llamadas, incidencias, dudas de clientes...) no se crea a mano ni se completa. Hay una
+ * tarea por categoría, subcategoría y cliente (o sin cliente), compartida por todos: se usa la que haya y, si falta, se crea sola.
+ * La medición sigue siendo por tarea y por cliente, y cada tramo de tiempo guarda quién lo hizo.
  */
 @Service
 @RequiredArgsConstructor
@@ -38,8 +38,8 @@ public class TareaActividadService {
     private final TareaService tareaService;
     private final PlatformTransactionManager transacciones;
 
-    /** Dos peticiones a la vez de la misma persona (un doble clic) no crean la actividad dos veces. */
-    private final ConcurrentHashMap<Integer, Object> cerrojos = new ConcurrentHashMap<>();
+    /** Dos peticiones a la vez de la misma actividad (un doble clic, o dos personas) no la crean dos veces. */
+    private final ConcurrentHashMap<String, Object> cerrojos = new ConcurrentHashMap<>();
 
     /** Las actividades que se pueden arrancar, por categoría: las subcategorías generales (repetitivas) de cada categoría activa. */
     public List<ActividadDTO.PorCategoria> catalogo() {
@@ -55,7 +55,7 @@ public class TareaActividadService {
     }
 
     /**
-     * La tarea de la persona para esa actividad y cliente (sin cliente si {@code clienteId} es nulo): la que ya tiene o una nueva.
+     * La tarea de esa actividad y cliente (sin cliente si {@code clienteId} es nulo): la que haya o una nueva.
      * No arranca el cronómetro; eso lo hace quien llama. Sin transacción propia: la tarea nueva se confirma antes de soltar el cerrojo,
      * y quien llega después la encuentra.
      */
@@ -66,7 +66,18 @@ public class TareaActividadService {
         }
         String titulo = new TransactionTemplate(transacciones).execute(s -> validar(categoriaId, subcategoriaId, clienteId));
 
-        synchronized (cerrojos.computeIfAbsent(usuarioId, k -> new Object())) {
+        List<mt_Tarea> compartidas = tareaRepository.buscarCompartida(categoriaId, subcategoriaId, clienteId);
+        if (!compartidas.isEmpty()) {
+            return tareaService.obtenerPorId(compartidas.get(0).getId());
+        }
+
+        synchronized (cerrojos.computeIfAbsent(categoriaId + ":" + subcategoriaId + ":" + clienteId, k -> new Object())) {
+            // Mientras esperaba el turno puede haberla creado otra persona
+            compartidas = tareaRepository.buscarCompartida(categoriaId, subcategoriaId, clienteId);
+            if (!compartidas.isEmpty()) {
+                return tareaService.obtenerPorId(compartidas.get(0).getId());
+            }
+            // La propia que quedara de antes, si aún tiene persona asignada
             List<mt_Tarea> existentes = tareaRepository.buscarActividad(usuarioId, categoriaId, subcategoriaId, clienteId);
             if (!existentes.isEmpty()) {
                 return tareaService.obtenerPorId(existentes.get(0).getId());

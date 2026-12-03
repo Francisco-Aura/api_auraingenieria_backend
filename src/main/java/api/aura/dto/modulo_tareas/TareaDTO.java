@@ -38,6 +38,8 @@ public class TareaDTO {
     private Integer clienteRelacionadoId;
     private String clienteRelacionadoNombre;
     private String clientePotencialNombre;
+    /** Workmeter: CIF del cliente potencial, que es lo que lo identifica. Solo con workmeter.activo; si no, null. */
+    private String clientePotencialCif;
     private String cups;
     /** Proyecto del Planificador del que viene la tarea; null en las tareas normales. */
     private String proyectoId;
@@ -54,12 +56,18 @@ public class TareaDTO {
      * una actividad que nunca se completa. Solo con workmeter.activo; si no, null.
      */
     private String tipoSubcategoria;
+    /** Workmeter: actividad interna (reuniones, bancos…): sin cliente y para todos, no se asigna a nadie. Solo con workmeter.activo. */
+    private Boolean actividadInterna;
     private Boolean vencida;
     private Boolean fijada;
     private List<ComentarioDTO> comentarios;
     private Long duracionActivaSegundos;
     /** Workmeter: segundos trabajados con el cronómetro (suma de sus tramos). Solo con workmeter.activo; si no, null. */
     private Long tiempoCronometroSegundos;
+    /** Workmeter: de esos segundos, los del mes en curso. El trabajo repetitivo se sigue por meses. */
+    private Long tiempoCronometroMesSegundos;
+    /** Workmeter: en una compartida, de los del mes, los de quien pide su lista. En el resto, null. */
+    private Long tiempoCronometroMesPropioSegundos;
     /** Workmeter: hay un cronómetro corriendo en esta tarea. Solo con workmeter.activo; si no, null. */
     private Boolean cronometroActivo;
     private Long duracionTotalSegundos;

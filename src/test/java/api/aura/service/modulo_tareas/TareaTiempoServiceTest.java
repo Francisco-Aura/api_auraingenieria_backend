@@ -71,6 +71,71 @@ class TareaTiempoServiceTest {
     }
 
     @Test
+    void un_tramo_que_cruza_el_cambio_de_mes_reparte_su_tiempo() {
+        mt_Tarea t = tarea(10L, 7, enCurso);
+        LocalDateTime cambio = LocalDateTime.of(2026, 11, 1, 0, 0);
+        mt_TareaTramo aCaballo = abierto(t, cambio.minusHours(1));
+        aCaballo.setFin(cambio.plusHours(2));
+        mt_TareaTramo deOctubre = abierto(t, cambio.minusDays(10));
+        deOctubre.setFin(cambio.minusDays(10).plusMinutes(30));
+        when(tramos.deLaTarea(10L)).thenReturn(List.of(deOctubre, aCaballo));
+
+        assertThat(servicio.porMeses(10L))
+                .extracting(m -> m.getMes() + "=" + m.getSegundos())
+                .containsExactly("2026-11=7200", "2026-10=5400");
+        assertThat(TareaTiempoService.segundosDelMes(List.of(deOctubre, aCaballo), cambio.plusDays(4))).isEqualTo(7200);
+        assertThat(TareaTiempoService.segundosDelMes(List.of(deOctubre, aCaballo), cambio.plusMonths(1))).isZero();
+        assertThat(TareaTiempoService.segundosTotales(List.of(deOctubre, aCaballo), cambio.plusDays(4))).isEqualTo(12600);
+    }
+
+    @Test
+    void las_actividades_internas_se_desglosan_por_persona_y_mes() {
+        mt_Tarea reuniones = tarea(20L, null, enCurso);
+        reuniones.setSubcategoria(api.aura.entity.modulo_tareas.mt_SubCategoria.builder().nombre("Reuniones").build());
+        mt_Tarea deCliente = tarea(21L, 7, enCurso);
+        when(tareaService.esActividadInterna(reuniones)).thenReturn(true);
+        LocalDateTime cambio = LocalDateTime.of(2026, 11, 1, 0, 0);
+        mt_TareaTramo aCaballo = abierto(reuniones, cambio.minusHours(1));
+        aCaballo.setUsuario(Usuario.builder().id(7).nombre("Ana").build());
+        aCaballo.setFin(cambio.plusHours(2));
+        mt_TareaTramo otro = abierto(reuniones, cambio.plusDays(3));
+        otro.setUsuario(Usuario.builder().id(8).nombre("Luis").build());
+        otro.setFin(cambio.plusDays(3).plusMinutes(30));
+        mt_TareaTramo ajeno = abierto(deCliente, cambio.plusDays(1));
+        ajeno.setUsuario(Usuario.builder().id(7).nombre("Ana").build());
+        ajeno.setFin(cambio.plusDays(1).plusHours(1));
+        when(tramos.solapadosDeTodos(any(), any())).thenReturn(List.of(aCaballo, otro, ajeno));
+
+        assertThat(servicio.internasPorMes(java.time.YearMonth.of(2026, 11), 2))
+                .extracting(f -> f.getActividad() + " " + f.getPersona() + " " + f.getMes() + "=" + f.getSegundos())
+                .containsExactlyInAnyOrder("Reuniones Ana 2026-10=3600", "Reuniones Ana 2026-11=7200", "Reuniones Luis 2026-11=1800");
+    }
+
+    @Test
+    void el_tiempo_por_cliente_se_desglosa_por_tipo_persona_y_mes() {
+        mt_Tarea deCliente = tarea(30L, null, enCurso);
+        deCliente.setClienteRelacionado(api.aura.entity.Cliente.builder().id(3).nombre("Acme").build());
+        deCliente.setSubcategoria(api.aura.entity.modulo_tareas.mt_SubCategoria.builder().nombre("Incidencias").build());
+        mt_Tarea potencial = tarea(31L, 7, enCurso);
+        potencial.setClientePotencialNombre("Futuro");
+        mt_Tarea interna = tarea(32L, null, enCurso);
+        LocalDateTime cambio = LocalDateTime.of(2026, 11, 1, 0, 0);
+        Usuario ana = Usuario.builder().id(7).nombre("Ana").build();
+        List<mt_TareaTramo> lista = new java.util.ArrayList<>();
+        for (mt_Tarea t : List.of(deCliente, deCliente, potencial, interna)) {
+            mt_TareaTramo tramo = abierto(t, cambio.plusDays(lista.size() + 1));
+            tramo.setUsuario(ana);
+            tramo.setFin(tramo.getInicio().plusMinutes(10));
+            lista.add(tramo);
+        }
+        when(tramos.solapadosDeTodos(any(), any())).thenReturn(lista);
+
+        assertThat(servicio.clientesPorMes(java.time.YearMonth.of(2026, 11), 6))
+                .extracting(f -> f.getCliente() + " " + f.getClienteId() + " " + f.getTipo() + " " + f.getPersona() + " " + f.getSegundos())
+                .containsExactlyInAnyOrder("Acme 3 Incidencias Ana 1200", "Futuro null Sin tipo Ana 600");
+    }
+
+    @Test
     void empezar_una_tarea_ajena_se_rechaza() {
         tarea(10L, 8, enCurso);
 

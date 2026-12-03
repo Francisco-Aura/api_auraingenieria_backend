@@ -19,6 +19,7 @@ import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
+import java.util.stream.Collectors;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -38,6 +39,13 @@ public class TareaTiempoAnalisisService {
     private final ServicioRepository servicioRepository;
     private final mt_CosteHoraRepository costeRepository;
 
+    /** CIF de los clientes potenciales. Opcional: sin él, cada potencial es su nombre. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private TareaPotencialService potenciales;
+
+    private record Dedicado(String categoria, String tipo, Integer clienteId, String cliente, String cif, Integer usuarioId, String persona) {
+    }
+
     /** Tiempo de un trabajador (o de todos, con {@code usuarioId} nulo) entre dos fechas (inclusivas) por categoría y franja horaria, y resumen de las tareas vencidas. */
     @Transactional(readOnly = true)
     public AnalisisTiempoDTO.Analisis analizar(Integer usuarioId, LocalDate desde, LocalDate hasta) {
@@ -55,6 +63,8 @@ public class TareaTiempoAnalisisService {
             tareasPorHora.add(new LinkedHashMap<>());
         }
         long total = 0;
+        Map<Dedicado, Long> dedicado = new LinkedHashMap<>();
+        Map<Long, TareaPotencialService.Identidad> identidades = potenciales != null ? potenciales.identidades() : Map.of();
         Map<LocalDate, Long> porDia = new java.util.TreeMap<>();
         Map<Integer, long[]> porTrabajador = new LinkedHashMap<>();
         Map<Integer, String> nombresTrabajador = new LinkedHashMap<>();
@@ -84,6 +94,14 @@ public class TareaTiempoAnalisisService {
             categoriasTrabajador.computeIfAbsent(t.getUsuario().getId(), k -> new LinkedHashMap<>())
                     .computeIfAbsent(catId, k -> new long[1])[0] += seg;
             titulos.put(tarea.getId(), tarea.getTitulo());
+            Cliente cliente = tarea.getClienteRelacionado();
+            TareaPotencialService.Identidad potencial = cliente == null ? identidades.get(tarea.getId()) : null;
+            dedicado.merge(new Dedicado(c != null ? c.getNombre() : SIN_CATEGORIA,
+                    tarea.getSubcategoria() != null ? tarea.getSubcategoria().getNombre() : "Sin tipo",
+                    cliente != null ? cliente.getId() : null,
+                    cliente != null ? cliente.getNombre() : potencial != null ? potencial.nombre() : tarea.getClientePotencialNombre(),
+                    potencial != null ? potencial.cif() : null,
+                    t.getUsuario().getId(), t.getUsuario().getNombre()), seg, Long::sum);
 
             LocalDateTime desdeT = t.getInicio().isAfter(ini) ? t.getInicio() : ini;
             LocalDateTime finT = t.getFin() != null ? t.getFin() : TareaTiempoService.limiteCierre(t);
@@ -131,13 +149,24 @@ public class TareaTiempoAnalisisService {
                 .sorted(Comparator.comparingLong(AnalisisTiempoDTO.PorTrabajador::getSegundos).reversed())
                 .toList();
 
-        return new AnalisisTiempoDTO.Analisis(usuarioId, total, categorias, vencidas(usuarioId, ini, fin, ahora), franjas, dias, trabajadores);
+        List<AnalisisTiempoDTO.Dedicacion> dedicacion = dedicado.entrySet().stream()
+                .map(e -> {
+                    Dedicado d = e.getKey();
+                    return new AnalisisTiempoDTO.Dedicacion(d.categoria(), d.tipo(), d.clienteId(), d.cliente(), d.cif(), d.usuarioId(), d.persona(), e.getValue());
+                })
+                .toList();
+
+        return new AnalisisTiempoDTO.Analisis(usuarioId, total, categorias, vencidas(usuarioId, ini, fin, ahora), franjas, dias, trabajadores, dedicacion);
     }
 
     private AnalisisTiempoDTO.Vencidas vencidas(Integer usuarioId, LocalDateTime ini, LocalDateTime fin, LocalDateTime ahora) {
         List<AnalisisTiempoDTO.TareaVencida> pendientes = new ArrayList<>();
-        for (mt_Tarea t : usuarioId != null ? tareaRepository.vencidasDe(usuarioId, ahora) : tareaRepository.vencidasDeTodos(ahora)) {
-            long seg = TareaTiempoService.segundosTotales(tramoRepository.deLaTarea(t.getId()), ahora);
+        List<mt_Tarea> vencidas = usuarioId != null ? tareaRepository.vencidasDe(usuarioId, ahora) : tareaRepository.vencidasDeTodos(ahora);
+        Map<Long, List<mt_TareaTramo>> tramos = vencidas.isEmpty() ? Map.of()
+                : tramoRepository.deLasTareas(vencidas.stream().map(mt_Tarea::getId).toList()).stream()
+                        .collect(Collectors.groupingBy(tr -> tr.getTarea().getId()));
+        for (mt_Tarea t : vencidas) {
+            long seg = TareaTiempoService.segundosTotales(tramos.getOrDefault(t.getId(), List.of()), ahora);
             pendientes.add(new AnalisisTiempoDTO.TareaVencida(t.getId(), t.getTitulo(), t.getPrioridad(),
                     t.getFechaVencimiento().toLocalDate(),
                     Math.max(1, ChronoUnit.DAYS.between(t.getFechaVencimiento().toLocalDate(), ahora.toLocalDate())), seg));

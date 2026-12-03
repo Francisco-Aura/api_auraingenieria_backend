@@ -54,6 +54,25 @@ public interface mt_TareaRepository extends JpaRepository<mt_Tarea, Long> {
     List<mt_Tarea> buscarActividad(@Param("usuarioId") Integer usuarioId, @Param("categoriaId") Long categoriaId,
             @Param("subcategoriaId") Long subcategoriaId, @Param("clienteId") Integer clienteId);
 
+    /** La tarea repetitiva compartida (sin persona asignada) y abierta de una categoría y subcategoría, de un cliente o sin cliente. */
+    @Query("""
+            SELECT t FROM mt_Tarea t
+            WHERE t.usuarioAsignado IS NULL
+              AND t.categoria.id = :categoriaId
+              AND t.subcategoria.id = :subcategoriaId
+              AND ((:clienteId IS NULL AND t.clienteRelacionado IS NULL AND t.clientePotencialNombre IS NULL) OR t.clienteRelacionado.id = :clienteId)
+              AND t.tareaProyectoId IS NULL
+              AND t.fechaVencimiento IS NULL
+              AND t.repetir IS NULL
+              AND (t.estado IS NULL OR t.estado.estadoFinal = false)
+            ORDER BY t.id
+            """)
+    List<mt_Tarea> buscarCompartida(@Param("categoriaId") Long categoriaId, @Param("subcategoriaId") Long subcategoriaId,
+            @Param("clienteId") Integer clienteId);
+
+    /** Las tareas sin persona asignada que no vienen de un proyecto: entre ellas están las compartidas. */
+    List<mt_Tarea> findByUsuarioAsignadoIsNullAndTareaProyectoIdIsNull();
+
     List<mt_Tarea> findByClienteRelacionado_Id(Integer clienteId);
 
     /** Las tareas que vienen de un proyecto del Planificador (las copias y las que se conservaron al borrarse su tarea). */

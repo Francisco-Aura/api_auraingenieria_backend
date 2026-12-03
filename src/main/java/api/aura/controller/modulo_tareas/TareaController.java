@@ -118,6 +118,9 @@ public class TareaController {
     public ResponseEntity<Void> eliminar(@PathVariable Long id) {
         exigirVerTarea(id);
         exigirPermisoSobreTarea(id);
+        if (!AuraUserHolder.esAdmin() && tareaService.esCompartida(id)) {
+            throw new SecurityException("Solo un administrador puede eliminar una tarea repetitiva compartida");
+        }
         tareaService.eliminar(id);
         return ResponseEntity.noContent().build();
     }
