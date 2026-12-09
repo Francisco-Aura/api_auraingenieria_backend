@@ -9,7 +9,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 
-/** Peticiones y respuestas del ajuste manual del tiempo (solo administradores). */
+/** Peticiones (solo de administradores) y respuestas del ajuste manual del tiempo. */
 public final class TiempoAjusteDTO {
 
     private TiempoAjusteDTO() {
@@ -25,6 +25,10 @@ public final class TiempoAjusteDTO {
         private Long origenTareaId;
         private Long destinoTareaId;
         private Integer minutos;
+        /** El tramo del que salen los minutos; sin él, salen de los más recientes del origen. */
+        private Long tramoId;
+        /** Con tramo: los minutos salen de su principio en vez de su final. */
+        private boolean desdeInicio;
         private String motivo;
     }
 
@@ -84,5 +88,7 @@ public final class TiempoAjusteDTO {
         private final List<Tramo> tramos;
         private final List<TiempoDTO.PorTarea> tareas;
         private final List<Ajuste> ajustes;
+        /** Solo en un día sin tiempo: el anterior más cercano que sí lo tiene, o null si no hay ninguno. */
+        private final LocalDate ultimoDiaConTiempo;
     }
 }

@@ -41,6 +41,9 @@ public interface mt_TareaTramoRepository extends JpaRepository<mt_TareaTramo, Lo
     @Query("SELECT t FROM mt_TareaTramo t JOIN FETCH t.tarea WHERE t.usuario.id = :usuarioId AND t.inicio < :hasta AND (t.fin IS NULL OR t.fin > :desde) ORDER BY t.inicio")
     List<mt_TareaTramo> solapados(@Param("usuarioId") Integer usuarioId, @Param("desde") LocalDateTime desde, @Param("hasta") LocalDateTime hasta);
 
+    /** Los últimos tramos cerrados del usuario que empezaron antes de {@code antes}, del más reciente al más antiguo. */
+    List<mt_TareaTramo> findTop20ByUsuario_IdAndInicioBeforeAndFinIsNotNullOrderByInicioDesc(Integer usuarioId, LocalDateTime antes);
+
     /** Tramos de todos los usuarios que se solapan con [desde, hasta) (los abiertos cuentan hasta ahora). */
     @Query("SELECT t FROM mt_TareaTramo t JOIN FETCH t.tarea WHERE t.inicio < :hasta AND (t.fin IS NULL OR t.fin > :desde)")
     List<mt_TareaTramo> solapadosDeTodos(@Param("desde") LocalDateTime desde, @Param("hasta") LocalDateTime hasta);

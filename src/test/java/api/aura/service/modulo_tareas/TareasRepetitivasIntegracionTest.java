@@ -160,6 +160,20 @@ class TareasRepetitivasIntegracionTest {
                 .singleElement().satisfies(t -> assertThat(t.getTiempoCronometroMesPropioSegundos()).isEqualTo(300));
     }
 
+    @Test
+    void para_ordenar_por_mas_usadas_cada_persona_recibe_su_tiempo_de_los_ultimos_30_dias() {
+        contratar(LocalDate.now().plusYears(1));
+        repetitivas.sincronizar();
+        Long id = actividades.obtener(ana.getId(), categoria.getId(), llamadas.getId(), cliente.getId()).getId();
+        LocalDateTime ahora = LocalDateTime.now();
+        tramo(id, ana, ahora.minusDays(2), ahora.minusDays(2).plusMinutes(10));
+        tramo(id, ana, ahora.minusDays(40), ahora.minusDays(40).plusMinutes(30));
+        tramo(id, luis, ahora.minusDays(1), ahora.minusDays(1).plusMinutes(5));
+
+        assertThat(tareaService.obtenerPorUsuario(ana.getId())).filteredOn(t -> t.getId().equals(id))
+                .singleElement().satisfies(t -> assertThat(t.getTiempoCronometroPropio30DiasSegundos()).isEqualTo(600));
+    }
+
     private void tramo(Long tareaId, Usuario usuario, LocalDateTime inicio, LocalDateTime fin) {
         tramos.save(mt_TareaTramo.builder().tarea(tareasRepo.getReferenceById(tareaId)).usuario(usuario).inicio(inicio).fin(fin).build());
     }

@@ -68,6 +68,8 @@ public class mt_Notificacion {
         COMENTARIO,
         COMPLETADA,
         MENCION,
-        PLANIFICADOR
+        PLANIFICADOR,
+        /** Solicitudes de cambio del tiempo: la que llega al administrador y la respuesta al usuario. */
+        TIEMPO
     }
 }

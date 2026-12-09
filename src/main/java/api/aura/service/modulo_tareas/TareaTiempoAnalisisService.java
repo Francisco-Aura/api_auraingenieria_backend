@@ -97,7 +97,7 @@ public class TareaTiempoAnalisisService {
             Cliente cliente = tarea.getClienteRelacionado();
             TareaPotencialService.Identidad potencial = cliente == null ? identidades.get(tarea.getId()) : null;
             dedicado.merge(new Dedicado(c != null ? c.getNombre() : SIN_CATEGORIA,
-                    tarea.getSubcategoria() != null ? tarea.getSubcategoria().getNombre() : "Sin tipo",
+                    tarea.getSubcategoria() != null ? tarea.getSubcategoria().getNombre() : "Sin subcategoría",
                     cliente != null ? cliente.getId() : null,
                     cliente != null ? cliente.getNombre() : potencial != null ? potencial.nombre() : tarea.getClientePotencialNombre(),
                     potencial != null ? potencial.cif() : null,

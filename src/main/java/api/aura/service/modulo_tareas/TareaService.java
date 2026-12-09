@@ -50,7 +50,7 @@ public class TareaService {
     @org.springframework.beans.factory.annotation.Value("${workmeter.activo:false}")
     private boolean workmeterActivo;
 
-    /** Tipo de trabajo de las subcategorías (Workmeter). Opcional: sin él, las tareas salen sin tipo. */
+    /** Tipo de trabajo de las subcategorías (Workmeter). Opcional: sin él, las tareas salen sin subcategoría. */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private TiposSubcategoria tiposSubcategoria;
 
@@ -88,6 +88,11 @@ public class TareaService {
             dto.setCronometroActivo(dto.getId().equals(corriendo));
             dto.setTiempoCronometroMesPropioSegundos(TareaTiempoService.segundosDelMes(propios.getOrDefault(dto.getId(), List.of()), ahora));
         });
+        LocalDateTime hace30Dias = ahora.minusDays(30);
+        Map<Long, List<mt_TareaTramo>> recientes = tramoRepository.solapados(usuarioId, hace30Dias, ahora).stream()
+                .collect(Collectors.groupingBy(t -> t.getTarea().getId()));
+        dtos.forEach(dto -> dto.setTiempoCronometroPropio30DiasSegundos(
+                TareaTiempoService.segundosEnPeriodo(recientes.getOrDefault(dto.getId(), List.of()), hace30Dias, ahora, ahora)));
         return dtos;
     }
 

@@ -17,7 +17,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 
-/** Ajustar el tiempo de un usuario es cosa de administradores (nivel 1), también el suyo propio. */
+/** Ajustar el tiempo de un usuario es cosa de administradores (nivel 1), también el suyo propio; verlo, de su dueño. */
 class TareaTiempoAjustePermisosTest {
 
     private final TareaTiempoAjusteService servicio = mock(TareaTiempoAjusteService.class);
@@ -59,11 +59,20 @@ class TareaTiempoAjustePermisosTest {
     void un_usuario_sin_nivel_1_no_puede_ajustar_nada_ni_lo_suyo() {
         AuraUserHolder.set(new UsuarioSesion(8, "Ana", 2));
 
-        assertThatThrownBy(() -> controlador.dia(8, hoy)).isInstanceOf(SecurityException.class);
+        assertThatThrownBy(() -> controlador.dia(9, hoy)).isInstanceOf(SecurityException.class);
         assertThatThrownBy(() -> controlador.redistribuir(redistribuir())).isInstanceOf(SecurityException.class);
         assertThatThrownBy(() -> controlador.anadir(anadir())).isInstanceOf(SecurityException.class);
         assertThatThrownBy(() -> controlador.quitarAnadido(5L)).isInstanceOf(SecurityException.class);
         verifyNoInteractions(servicio);
+    }
+
+    @Test
+    void un_usuario_ve_su_propio_dia() {
+        AuraUserHolder.set(new UsuarioSesion(8, "Ana", 2));
+
+        controlador.dia(8, hoy);
+
+        verify(servicio).dia(8, hoy);
     }
 
     @Test
@@ -76,7 +85,7 @@ class TareaTiempoAjustePermisosTest {
         assertThatCode(() -> controlador.quitarAnadido(5L)).doesNotThrowAnyException();
 
         verify(servicio).dia(8, hoy);
-        verify(servicio).redistribuir(1, 8, hoy, 1L, 2L, 20, null);
+        verify(servicio).redistribuir(1, 8, hoy, 1L, 2L, 20, null, null, false);
         verify(servicio).quitarAnadido(1, 5L);
     }
 }

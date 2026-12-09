@@ -10,8 +10,9 @@ import org.springframework.web.bind.annotation.*;
 import java.time.LocalDate;
 
 /**
- * Ajuste manual del tiempo por tarea. Todo es solo para administradores (nivel 1). No hay ninguna operación que borre tiempo
- * medido: solo se puede quitar lo añadido a mano.
+ * Ajuste manual del tiempo por tarea. Cambiarlo es solo de administradores (nivel 1); cada usuario puede ver su propio día y pedir
+ * cambios ({@link TareaTiempoSolicitudController}). No hay ninguna operación que borre tiempo medido: solo se puede quitar lo
+ * añadido a mano.
  */
 @RestController
 @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(name = "workmeter.activo", havingValue = "true")
@@ -21,12 +22,12 @@ public class TareaTiempoAjusteController {
 
     private final TareaTiempoAjusteService ajusteService;
 
-    /** Tramos de un usuario en un día, total por tarea y ajustes ya registrados. */
+    /** Tramos de un usuario en un día, total por tarea y ajustes ya registrados. Los de otro, solo administradores. */
     @GetMapping("/dia")
     public TiempoAjusteDTO.Dia dia(
             @RequestParam Integer usuarioId,
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate fecha) {
-        SesionActual.exigirAdmin();
+        SesionActual.exigirPropioOAdmin(usuarioId);
         return ajusteService.dia(usuarioId, fecha);
     }
 
@@ -35,7 +36,7 @@ public class TareaTiempoAjusteController {
     public TiempoAjusteDTO.Dia redistribuir(@RequestBody TiempoAjusteDTO.RedistribuirRequest r) {
         SesionActual.exigirAdmin();
         return ajusteService.redistribuir(SesionActual.idRequerido(), r.getUsuarioId(), r.getFecha(), r.getOrigenTareaId(),
-                r.getDestinoTareaId(), r.getMinutos(), r.getMotivo());
+                r.getDestinoTareaId(), r.getMinutos(), r.getMotivo(), r.getTramoId(), r.isDesdeInicio());
     }
 
     /** Añade tiempo a una tarea; no puede solaparse con el que el usuario ya tiene. */

@@ -68,6 +68,8 @@ public class TareaDTO {
     private Long tiempoCronometroMesSegundos;
     /** Workmeter: en una compartida, de los del mes, los de quien pide su lista. En el resto, null. */
     private Long tiempoCronometroMesPropioSegundos;
+    /** Workmeter: segundos propios de quien pide su lista en los últimos 30 días (para ordenar por «más usadas»). En el resto, null. */
+    private Long tiempoCronometroPropio30DiasSegundos;
     /** Workmeter: hay un cronómetro corriendo en esta tarea. Solo con workmeter.activo; si no, null. */
     private Boolean cronometroActivo;
     private Long duracionTotalSegundos;

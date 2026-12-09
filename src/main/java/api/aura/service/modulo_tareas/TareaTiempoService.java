@@ -447,7 +447,7 @@ public class TareaTiempoService {
                             cliente != null ? cliente.getNombre() : potencial != null ? potencial.nombre() : tarea.getClientePotencialNombre(),
                             potencial != null ? potencial.cif() : null,
                             tarea.getCategoria() != null ? tarea.getCategoria().getNombre() : "Sin categoría",
-                            tarea.getSubcategoria() != null ? tarea.getSubcategoria().getNombre() : "Sin tipo",
+                            tarea.getSubcategoria() != null ? tarea.getSubcategoria().getNombre() : "Sin subcategoría",
                             t.getUsuario().getId(), t.getUsuario().getNombre());
                 })
                 .entrySet().stream()
@@ -487,7 +487,7 @@ public class TareaTiempoService {
         return mes.atDay(1).atStartOfDay();
     }
 
-    private static long segundosEnPeriodo(List<mt_TareaTramo> tramos, LocalDateTime desde, LocalDateTime hasta, LocalDateTime ahora) {
+    static long segundosEnPeriodo(List<mt_TareaTramo> tramos, LocalDateTime desde, LocalDateTime hasta, LocalDateTime ahora) {
         return tramos.stream()
                 .mapToLong(t -> segundosEn(t, desde, hasta, ahora))
                 .filter(s -> s > 0)

@@ -34,7 +34,8 @@ class TareaTiempoAjusteServiceTest {
     private final mt_TareaRepository tareas = mock(mt_TareaRepository.class);
     private final UsuarioRepository usuarios = mock(UsuarioRepository.class);
     private final mt_TareaAjusteRepository ajustes = mock(mt_TareaAjusteRepository.class);
-    private final TareaTiempoAjusteService servicio = new TareaTiempoAjusteService(tramos, tareas, usuarios, ajustes);
+    private final TareaService tareaService = mock(TareaService.class);
+    private final TareaTiempoAjusteService servicio = new TareaTiempoAjusteService(tramos, tareas, usuarios, ajustes, tareaService);
 
     private final LocalDate dia = LocalDate.now().minusDays(2);
     private final Usuario ana = Usuario.builder().id(7).nombre("Ana").build();
@@ -146,15 +147,62 @@ class TareaTiempoAjusteServiceTest {
     }
 
     @Test
-    void el_destino_tiene_que_ser_una_tarea_trabajada_ese_dia() {
+    void sin_tiempo_ese_dia_el_destino_tiene_que_ser_propio_o_de_trabajo_continuo() {
         tramo(1L, tareaA, a(9, 0), a(10, 0));
         // la tarea C existe, pero el usuario no trabajó en ella ese día
         tramo(2L, tareaC, dia.minusDays(1).atTime(9, 0), dia.minusDays(1).atTime(10, 0));
 
         assertThatThrownBy(() -> servicio.redistribuir(1, 7, dia, 1L, 3L, 10, null))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("trabajó ese día");
+                .hasMessageContaining("trabajada ese día");
         verify(ajustes, never()).save(any());
+
+        long antes = totalSegundos();
+        long antesC = segundosDe(tareaC); // el tramo de la víspera resta fuera del día
+        when(tareaService.esCompartida(tareaC)).thenReturn(true);
+        servicio.redistribuir(1, 7, dia, 1L, 3L, 10, null);
+        tareaB.setUsuarioAsignado(ana);
+        servicio.redistribuir(1, 7, dia, 1L, 2L, 20, null);
+
+        assertThat(segundosDe(tareaC) - antesC).isEqualTo(600);
+        assertThat(segundosDe(tareaB)).isEqualTo(1200);
+        assertThat(totalSegundos()).isEqualTo(antes);
+    }
+
+    @Test
+    void con_un_tramo_elegido_los_minutos_salen_de_el_y_no_del_mas_reciente() {
+        mt_TareaTramo temprano = tramo(1L, tareaA, a(9, 0), a(9, 30).plusSeconds(40));
+        mt_TareaTramo tarde = tramo(2L, tareaA, a(11, 0), a(12, 0));
+        tramo(3L, tareaB, a(10, 0), a(10, 30));
+        long antes = totalSegundos();
+
+        assertThatThrownBy(() -> servicio.redistribuir(1, 7, dia, 1L, 2L, 31, null, 1L, false))
+                .hasMessageContaining("Ese tramo solo tiene 30 min");
+        // Pedirlo entero lo mueve completo, con sus segundos sueltos
+        servicio.redistribuir(1, 7, dia, 1L, 2L, 30, null, 1L, false);
+
+        assertThat(temprano.getTarea()).isSameAs(tareaB);
+        assertThat(tarde.getTarea()).isSameAs(tareaA);
+        assertThat(tarde.getFin()).isEqualTo(a(12, 0));
+        assertThat(totalSegundos()).isEqualTo(antes);
+        assertThatThrownBy(() -> servicio.redistribuir(1, 7, dia, 1L, 2L, 5, null, 1L, false))
+                .hasMessageContaining("ya no tiene tiempo");
+    }
+
+    @Test
+    void desde_el_principio_se_pasan_los_primeros_minutos_del_tramo() {
+        mt_TareaTramo origen = tramo(1L, tareaA, a(9, 0), a(10, 0));
+        tramo(2L, tareaB, a(10, 0), a(10, 30));
+        long antes = totalSegundos();
+
+        servicio.redistribuir(1, 7, dia, 1L, 2L, 20, null, 1L, true);
+
+        assertThat(origen.getInicio()).isEqualTo(a(9, 20));
+        assertThat(origen.getFin()).isEqualTo(a(10, 0));
+        assertThat(guardados).anyMatch(t -> t.getTarea() == tareaB && t.getInicio().equals(a(9, 0)) && t.getFin().equals(a(9, 20)));
+        assertThat(totalSegundos()).isEqualTo(antes);
+        assertThatThrownBy(() -> servicio.redistribuir(1, 7, dia, 1L, 2L, 5, null, null, true))
+                .hasMessageContaining("indicar el tramo");
     }
 
     @Test

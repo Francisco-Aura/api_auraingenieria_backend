@@ -132,7 +132,7 @@ class TareaTiempoServiceTest {
 
         assertThat(servicio.clientesPorMes(java.time.YearMonth.of(2026, 11), 6))
                 .extracting(f -> f.getCliente() + " " + f.getClienteId() + " " + f.getTipo() + " " + f.getPersona() + " " + f.getSegundos())
-                .containsExactlyInAnyOrder("Acme 3 Incidencias Ana 1200", "Futuro null Sin tipo Ana 600");
+                .containsExactlyInAnyOrder("Acme 3 Incidencias Ana 1200", "Futuro null Sin subcategoría Ana 600");
     }
 
     @Test

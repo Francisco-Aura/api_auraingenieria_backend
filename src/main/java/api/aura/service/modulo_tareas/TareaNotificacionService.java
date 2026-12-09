@@ -127,6 +127,15 @@ public class TareaNotificacionService {
         crearNotificacion(tarea, tarea.getUsuarioAsignado(), mt_Notificacion.TipoNotificacion.CAMBIO_ESTADO, mensaje);
     }
 
+    /** Valor de `origen` de los avisos de solicitudes de cambio del tiempo. */
+    public static final String ORIGEN_TIEMPO = "TIEMPO";
+
+    /** Aviso de una solicitud de cambio del tiempo. El enlace dice qué día abrir ("usuarioId=ID&fecha=AAAA-MM-DD"). */
+    public void notificarTiempo(Usuario destinatario, String titulo, String mensaje, String enlace) {
+        crearNotificacionExterna(destinatario, mt_Notificacion.TipoNotificacion.TIEMPO, ajustarLongitud(mensaje),
+                recortar(titulo, 255), ORIGEN_TIEMPO, enlace);
+    }
+
     /**
      * Aviso del planificador: una tarea ha terminado y otras quedan listas para empezar. Crea una notificación
      * para cada usuario del grupo indicado, salvo quien acaba de terminarla. Devuelve cuántas ha creado.
