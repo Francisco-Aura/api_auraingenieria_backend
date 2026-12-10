@@ -133,11 +133,51 @@ public final class AnalisisTiempoDTO {
         private final long segundosSinCoste;
         /** Sus clientes de más a menos horas; la línea sin cliente, si existe, va la última. */
         private final List<ClienteDeTrabajador> clientes;
+        /** Coste real del periodo: su jornada (laborables, sin descontar vacaciones) a su coste por hora; nunca menos que lo cronometrado. */
+        private final double costeJornada;
+        private final long segundosJornada;
+        /** Parte de ese coste que no se imputó a ninguna tarea (jornada sin cronometrar). */
+        private final double costeNoImputado;
     }
 
     @Getter
     @AllArgsConstructor
     public static class RentabilidadTrabajadores {
         private final List<TrabajadorRentabilidad> trabajadores;
+        /** Todos los clientes con ingresos u horas en el periodo, de peor a mejor resultado. */
+        private final List<ClienteRentabilidad> clientes;
+        private final Empresa empresa;
+    }
+
+    /** Un cliente: lo que factura en el periodo y lo que cuestan las horas cronometradas en él. */
+    @Getter
+    @AllArgsConstructor
+    public static class ClienteRentabilidad {
+        private final Integer clienteId;
+        private final String nombre;
+        private final long segundos;
+        private final double ingresos;
+        private final double coste;
+        private final long segundosSinCoste;
+    }
+
+    /** Total de la empresa: ingresos frente al coste real de la plantilla, con lo que no se llegó a imputar. */
+    @Getter
+    @AllArgsConstructor
+    public static class Empresa {
+        private final double ingresos;
+        /** Ingresos de clientes en los que nadie cronometró nada. */
+        private final double ingresosSinHoras;
+        /** Coste real de toda la plantilla con coste por hora asignado. */
+        private final double costeJornada;
+        private final double costeClientes;
+        /** Coste de horas cronometradas sin cliente (internas, proyectos). */
+        private final double costeInterno;
+        private final double costeNoImputado;
+        private final long segundosJornada;
+        private final long segundosCronometrados;
+        /** Segundos cronometrados por quien no tiene coste por hora: no entran en ningún coste. */
+        private final long segundosSinCoste;
+        private final List<String> trabajadoresSinCoste;
     }
 }

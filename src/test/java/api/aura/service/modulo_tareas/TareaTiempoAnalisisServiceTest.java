@@ -8,6 +8,7 @@ import api.aura.entity.modulo_tareas.mt_CosteHora;
 import api.aura.entity.modulo_tareas.mt_Tarea;
 import api.aura.entity.modulo_tareas.mt_TareaTramo;
 import api.aura.repository.ServicioRepository;
+import api.aura.repository.UsuarioRepository;
 import api.aura.repository.modulo_tareas.mt_CosteHoraRepository;
 import api.aura.repository.modulo_tareas.mt_TareaRepository;
 import api.aura.repository.modulo_tareas.mt_TareaTramoRepository;
@@ -70,7 +71,8 @@ class TareaTiempoAnalisisServiceTest {
         mt_TareaTramoRepository tramos = Mockito.mock(mt_TareaTramoRepository.class);
         mt_TareaRepository tareas = Mockito.mock(mt_TareaRepository.class);
         TareaTiempoAnalisisService servicio = new TareaTiempoAnalisisService(
-                tramos, tareas, Mockito.mock(ServicioRepository.class), Mockito.mock(mt_CosteHoraRepository.class));
+                tramos, tareas, Mockito.mock(ServicioRepository.class), Mockito.mock(mt_CosteHoraRepository.class),
+                Mockito.mock(UsuarioRepository.class));
 
         mt_Tarea tarea = new mt_Tarea();
         tarea.setId(1L);
@@ -124,7 +126,7 @@ class TareaTiempoAnalisisServiceTest {
         ServicioRepository servicios = Mockito.mock(ServicioRepository.class);
         mt_CosteHoraRepository costes = Mockito.mock(mt_CosteHoraRepository.class);
         TareaTiempoAnalisisService servicio = new TareaTiempoAnalisisService(
-                tramos, Mockito.mock(mt_TareaRepository.class), servicios, costes);
+                tramos, Mockito.mock(mt_TareaRepository.class), servicios, costes, Mockito.mock(UsuarioRepository.class));
 
         Cliente cliente = new Cliente();
         cliente.setId(5);

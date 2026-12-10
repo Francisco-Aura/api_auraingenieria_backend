@@ -1,5 +1,6 @@
 package api.aura.service.modulo_tareas;
 
+import api.aura.dto.modulo_tareas.PresupuestoTiempoDTO;
 import org.junit.jupiter.api.Test;
 
 import java.time.LocalDate;
@@ -44,6 +45,16 @@ class TareaTiempoPresupuestoServiceTest {
     }
 
     @Test
+    void el_registro_avisa_por_debajo_del_80_y_excede_por_encima_del_100() {
+        assertThat(TareaTiempoPresupuestoService.estadoRegistro(null)).isEqualTo("SIN_DATOS");
+        assertThat(TareaTiempoPresupuestoService.estadoRegistro(0.1)).isEqualTo("POCO");
+        assertThat(TareaTiempoPresupuestoService.estadoRegistro(0.79)).isEqualTo("POCO");
+        assertThat(TareaTiempoPresupuestoService.estadoRegistro(0.8)).isEqualTo("COMPLETO");
+        assertThat(TareaTiempoPresupuestoService.estadoRegistro(1.0)).isEqualTo("COMPLETO");
+        assertThat(TareaTiempoPresupuestoService.estadoRegistro(1.01)).isEqualTo("EXCEDE");
+    }
+
+    @Test
     void los_nombres_se_comparan_sin_mayusculas_ni_tildes() {
         assertThat(TareaTiempoPresupuestoService.normalizar("  Gestión   ENERGÉTICA ")).isEqualTo("gestion energetica");
         assertThat(TareaTiempoPresupuestoService.normalizar(null)).isNull();
@@ -69,5 +80,21 @@ class TareaTiempoPresupuestoServiceTest {
         assertThat(TareaTiempoPresupuestoService.importeVigente(base, cambios)).isEqualTo(51500.5, offset(0.001));
         assertThat(TareaTiempoPresupuestoService.importeVigente(Map.of(), null)).isZero();
         assertThat(TareaTiempoPresupuestoService.importeVigente(Map.of("importe_total", "abc"), null)).isZero();
+    }
+
+    @Test
+    void quienNoEsAdminSoloVeSuJornadaSinClientesNiTarifas() {
+        PresupuestoTiempoDTO.ClienteGrupo cliente = new PresupuestoTiempoDTO.ClienteGrupo(1, "Cliente", 1L, "Telemedida", 1000, 500, 300,
+                3600, 0, 20.0, 50.0, 40.0, 0.6, 600.0, "OK", 2.0, 10.0, 1.5);
+        PresupuestoTiempoDTO.Trabajador yo = new PresupuestoTiempoDTO.Trabajador(7, "YO", 3600, 100, 200, 0.5, 3600, 10, 0.4, "POCO", 7200, 40, 0.5, "POCO");
+        PresupuestoTiempoDTO.Trabajador otro = new PresupuestoTiempoDTO.Trabajador(8, "OTRO", 7200, 100, 200, 0.5, 7200, 10, 0.8, "COMPLETO", 7200, 40, 0.9, "COMPLETO");
+        PresupuestoTiempoDTO.Presupuesto completo = new PresupuestoTiempoDTO.Presupuesto(2026, LocalDate.of(2026, 12, 9), 1800, 1700, 15,
+                java.util.List.of(cliente), java.util.List.of(yo, otro));
+
+        PresupuestoTiempoDTO.Presupuesto visto = TareaTiempoPresupuestoService.soloTrabajador(completo, 7);
+
+        assertThat(visto.getClientes()).isEmpty();
+        assertThat(visto.getTrabajadores()).extracting(PresupuestoTiempoDTO.Trabajador::getNombre).containsExactly("YO");
+        assertThat(visto.getAnio()).isEqualTo(2026);
     }
 }

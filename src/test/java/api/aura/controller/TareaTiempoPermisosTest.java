@@ -10,6 +10,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.time.LocalDate;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
@@ -22,7 +23,8 @@ class TareaTiempoPermisosTest {
     private final api.aura.service.modulo_tareas.TareaTiempoPresupuestoService presupuesto = mock(api.aura.service.modulo_tareas.TareaTiempoPresupuestoService.class);
     private final api.aura.service.modulo_tareas.TareaService tareas = mock(api.aura.service.modulo_tareas.TareaService.class);
     private final TareaTiempoController controlador = new TareaTiempoController(servicio, tareas, mock(api.aura.service.modulo_tareas.TareaTiempoAnalisisService.class), presupuesto,
-            mock(api.aura.service.modulo_tareas.TareaActividadService.class), mock(api.aura.service.modulo_tareas.TareaLlamadaService.class));
+            mock(api.aura.service.modulo_tareas.TareaActividadService.class), mock(api.aura.service.modulo_tareas.TareaLlamadaService.class),
+            mock(api.aura.service.modulo_tareas.TareaRepartoClientesService.class));
     private final LocalDate hoy = LocalDate.now();
 
     @AfterEach
@@ -100,14 +102,22 @@ class TareaTiempoPermisosTest {
     }
 
     @Test
-    void el_presupuesto_es_solo_de_administradores() {
+    void cada_trabajador_ve_solo_su_jornada_y_los_administradores_todo() {
+        var suya = mock(api.aura.dto.modulo_tareas.PresupuestoTiempoDTO.Trabajador.class);
+        var ajena = mock(api.aura.dto.modulo_tareas.PresupuestoTiempoDTO.Trabajador.class);
+        org.mockito.Mockito.when(suya.getUsuarioId()).thenReturn(7);
+        org.mockito.Mockito.when(ajena.getUsuarioId()).thenReturn(8);
+        var completo = new api.aura.dto.modulo_tareas.PresupuestoTiempoDTO.Presupuesto(2026, hoy, 1700, 1500, 14,
+                java.util.List.of(mock(api.aura.dto.modulo_tareas.PresupuestoTiempoDTO.ClienteGrupo.class)), java.util.List.of(suya, ajena));
+        org.mockito.Mockito.when(presupuesto.calcular(2026)).thenReturn(completo);
+
         AuraUserHolder.set(new UsuarioSesion(7, "Ana", 2));
-        assertThatThrownBy(() -> controlador.presupuesto(2026)).isInstanceOf(SecurityException.class);
-        org.mockito.Mockito.verifyNoInteractions(presupuesto);
+        var visto = controlador.presupuesto(2026);
+        assertThat(visto.getClientes()).isEmpty();
+        assertThat(visto.getTrabajadores()).containsExactly(suya);
 
         AuraUserHolder.set(new UsuarioSesion(1, "Admin", 1));
-        assertThatCode(() -> controlador.presupuesto(2026)).doesNotThrowAnyException();
-        verify(presupuesto).calcular(2026);
+        assertThat(controlador.presupuesto(2026)).isSameAs(completo);
     }
 
     @Test

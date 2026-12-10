@@ -432,23 +432,28 @@ public class TareaTiempoService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private TareaPotencialService potenciales;
 
-    /** El tiempo dedicado a cada cliente por tipo de trabajo, persona y mes, en los {@code meses} que acaban en {@code ultimo}. */
+    /**
+     * El tiempo dedicado a cada cliente por tipo de trabajo, persona y mes, en los {@code meses} que acaban en {@code ultimo}. Lo que
+     * se quedó en una tarea general va sin cliente y sin persona: cuenta en el mes, pero no señala a nadie.
+     */
     public List<TiempoDTO.ClientePorMes> clientesPorMes(YearMonth ultimo, int meses) {
         record Clave(Integer clienteId, String cliente, String cif, String categoria, String tipo, Integer usuarioId, String persona) {
         }
         Map<Long, TareaPotencialService.Identidad> identidades = potenciales != null ? potenciales.identidades() : Map.of();
         return sumarPorMes(ultimo, meses,
-                tarea -> tarea.getClienteRelacionado() != null || tarea.getClientePotencialNombre() != null,
+                tarea -> tarea.getClienteRelacionado() != null || tarea.getClientePotencialNombre() != null
+                        || tareaService.esGeneralSinCliente(tarea),
                 t -> {
                     mt_Tarea tarea = t.getTarea();
                     var cliente = tarea.getClienteRelacionado();
                     var potencial = cliente == null ? identidades.get(tarea.getId()) : null;
+                    boolean general = cliente == null && tarea.getClientePotencialNombre() == null;
                     return new Clave(cliente != null ? cliente.getId() : null,
                             cliente != null ? cliente.getNombre() : potencial != null ? potencial.nombre() : tarea.getClientePotencialNombre(),
                             potencial != null ? potencial.cif() : null,
                             tarea.getCategoria() != null ? tarea.getCategoria().getNombre() : "Sin categoría",
                             tarea.getSubcategoria() != null ? tarea.getSubcategoria().getNombre() : "Sin subcategoría",
-                            t.getUsuario().getId(), t.getUsuario().getNombre());
+                            general ? null : t.getUsuario().getId(), general ? null : t.getUsuario().getNombre());
                 })
                 .entrySet().stream()
                 .map(e -> {

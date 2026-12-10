@@ -103,13 +103,38 @@ public final class CatalogoEquipos {
         return OPCIONES.getOrDefault(categoria, Map.of()).get(clave);
     }
 
-    /** El valor de la lista cerrada que corresponde al escrito, o null si no hay lista o el valor no está en ella. */
+    /** Características de lista cerrada que admiten varios valores a la vez, guardados separados por coma («Plana, Panel sándwich»). */
+    private static final Map<String, Set<String>> VARIOS = Map.of("estructura", Set.of("cubierta"));
+
+    /**
+     * El valor de la lista cerrada que corresponde al escrito, o null si no hay lista o el valor no está en ella. En las
+     * características que admiten varios, cada uno de los valores separados por coma debe estar en la lista; se devuelven sin
+     * repetir y en el orden de la lista.
+     */
     public static String opcionCanonica(String categoria, String clave, Object valor) {
         List<String> lista = opciones(categoria, clave);
         if (lista == null) {
             return null;
         }
-        String plano = plano(String.valueOf(valor));
+        if (VARIOS.getOrDefault(categoria, Set.of()).contains(clave)) {
+            Set<String> elegidos = new HashSet<>();
+            for (String parte : String.valueOf(valor).split(",")) {
+                if (parte.isBlank()) {
+                    continue;
+                }
+                String uno = opcionUnica(categoria, clave, lista, parte);
+                if (uno == null) {
+                    return null;
+                }
+                elegidos.add(uno);
+            }
+            return elegidos.isEmpty() ? null : String.join(", ", lista.stream().filter(elegidos::contains).toList());
+        }
+        return opcionUnica(categoria, clave, lista, String.valueOf(valor));
+    }
+
+    private static String opcionUnica(String categoria, String clave, List<String> lista, String valor) {
+        String plano = plano(valor);
         for (String o : lista) {
             if (plano(o).equals(plano)) {
                 return o;

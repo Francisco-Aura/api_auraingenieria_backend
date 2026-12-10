@@ -324,7 +324,9 @@ public class TareaTiempoAjusteService {
             }
             Long tareaId = t.getTarea().getId();
             tramos.add(new TiempoAjusteDTO.Tramo(t.getId(), tareaId, t.getTarea().getTitulo(), t.getInicio(), t.getFin(), seg,
-                    t.getCierre(), mt_TareaTramo.CIERRE_ANADIDO.equals(t.getCierre())));
+                    t.getCierre(), mt_TareaTramo.CIERRE_ANADIDO.equals(t.getCierre()),
+                    t.getTarea().getCategoria() != null ? t.getTarea().getCategoria().getNombre() : null,
+                    t.getTarea().getSubcategoria() != null ? t.getTarea().getSubcategoria().getNombre() : null));
             porTarea.computeIfAbsent(tareaId, k -> new long[1])[0] += seg;
             titulos.put(tareaId, t.getTarea().getTitulo());
             total += seg;

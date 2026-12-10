@@ -11,6 +11,7 @@ import org.springframework.web.bind.annotation.*;
 
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Solicitudes de cambio del tiempo por tarea. Pedir y retirar es de cada usuario sobre lo suyo (la identidad es la de la sesión);
@@ -38,6 +39,12 @@ public class TareaTiempoSolicitudController {
     public List<TiempoSolicitudDTO.Solicitud> pendientes() {
         Integer actual = SesionActual.idRequerido();
         return solicitudService.pendientes(AuraUserHolder.esAdmin() ? null : actual);
+    }
+
+    /** El punto rojo del menú: cuántas esperan, si quien pregunta es quien recibe los avisos; si no, cero. */
+    @GetMapping("/aviso")
+    public Map<String, Long> aviso() {
+        return Map.of("pendientes", solicitudService.pendientesDeAviso(SesionActual.idRequerido()));
     }
 
     @PostMapping

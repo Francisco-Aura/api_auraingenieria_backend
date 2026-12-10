@@ -94,6 +94,30 @@ public class TareaActividadService {
         }
     }
 
+    /**
+     * La tarea compartida de esa actividad y cliente, creándola sin persona asignada si falta: el trabajo continuo es de todos.
+     * No arranca el cronómetro.
+     */
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public Long obtenerCompartida(Long categoriaId, Long subcategoriaId, Integer clienteId) {
+        String titulo = new TransactionTemplate(transacciones).execute(s -> validar(categoriaId, subcategoriaId, clienteId));
+        synchronized (cerrojos.computeIfAbsent(categoriaId + ":" + subcategoriaId + ":" + clienteId, k -> new Object())) {
+            List<mt_Tarea> compartidas = tareaRepository.buscarCompartida(categoriaId, subcategoriaId, clienteId);
+            if (!compartidas.isEmpty()) {
+                return compartidas.get(0).getId();
+            }
+            return new TransactionTemplate(transacciones).execute(s -> tareaService.crearCompartida(mt_Tarea.builder()
+                    .titulo(titulo)
+                    .prioridad(2)
+                    .notificar(false)
+                    .enviarCorreo(false)
+                    .categoria(categoriaRepository.getReferenceById(categoriaId))
+                    .subcategoria(subCategoriaRepository.getReferenceById(subcategoriaId))
+                    .clienteRelacionado(clienteRepository.getReferenceById(clienteId))
+                    .build(), "Creación automática al repartir tiempo entre clientes").getId());
+        }
+    }
+
     /** Comprueba que la actividad existe y es persistente, y devuelve el título de la tarea que le toca. */
     private String validar(Long categoriaId, Long subcategoriaId, Integer clienteId) {
         mt_Categoria categoria = categoriaRepository.findById(categoriaId).orElseThrow(() -> new IllegalArgumentException("Categoría no encontrada"));

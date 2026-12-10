@@ -58,6 +58,8 @@ public class TareaDTO {
     private String tipoSubcategoria;
     /** Workmeter: actividad interna (reuniones, bancos…): sin cliente y para todos, no se asigna a nadie. Solo con workmeter.activo. */
     private Boolean actividadInterna;
+    /** Workmeter: actividad en tanda sin cliente todavía: al parar, su tiempo se reparte entre varios. Solo con workmeter.activo. */
+    private Boolean variosClientes;
     private Boolean vencida;
     private Boolean fijada;
     private List<ComentarioDTO> comentarios;

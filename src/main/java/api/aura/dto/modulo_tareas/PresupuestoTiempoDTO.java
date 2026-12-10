@@ -56,16 +56,19 @@ public final class PresupuestoTiempoDTO {
         /** Horas laborables (sin fines de semana ni festivos, con la jornada de verano o invierno) hasta hoy y de todo el año. */
         private final double capacidadHastaHoy;
         private final double capacidadAnio;
+        /** Horas del año frente a la cuota hasta hoy: solo informativo, sin estado. */
         private final double porcentaje;
-        private final double proyeccionHoras;
-        private final String estado;
-        private final double horasDiaMedia;
-        private final double jornadaDia;
+        /** Semana y mes en curso, solo con días ya cerrados (hasta ayer): lo registrado, su cuota y la cobertura. */
         private final long segundosSemana;
-        private final double jornadaSemana;
-        /** Lo que sumará la semana si sigue al ritmo de los días laborables que lleva. */
-        private final double proyeccionSemanaHoras;
+        private final double cuotaSemana;
+        /** null si todavía no hay ningún día cerrado en el periodo. */
+        private final Double porcentajeSemana;
+        /** POCO, COMPLETO, EXCEDE o SIN_DATOS. */
         private final String estadoSemana;
+        private final long segundosMes;
+        private final double cuotaMes;
+        private final Double porcentajeMes;
+        private final String estadoMes;
     }
 
     @Getter

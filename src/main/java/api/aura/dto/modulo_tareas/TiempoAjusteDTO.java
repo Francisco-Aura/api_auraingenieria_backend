@@ -58,6 +58,9 @@ public final class TiempoAjusteDTO {
         private final String cierre;
         /** Añadido a mano: el único tipo que se puede quitar. */
         private final boolean anadido;
+        /** Clasificación de la tarea (null si no la tiene): con ella la pantalla asigna el color de la línea del día. */
+        private final String categoria;
+        private final String subcategoria;
     }
 
     @Getter

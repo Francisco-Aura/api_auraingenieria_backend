@@ -22,6 +22,20 @@ public class TareaTiempoController {
     private final api.aura.service.modulo_tareas.TareaTiempoPresupuestoService presupuestoService;
     private final api.aura.service.modulo_tareas.TareaActividadService actividadService;
     private final api.aura.service.modulo_tareas.TareaLlamadaService llamadaService;
+    private final api.aura.service.modulo_tareas.TareaRepartoClientesService repartoService;
+
+    /** «Varios clientes»: lo de hoy en esa tarea que aún no es de ningún cliente. */
+    @GetMapping("/reparto/{tareaId}")
+    public TiempoDTO.PorRepartir porRepartir(@PathVariable Long tareaId) {
+        return new TiempoDTO.PorRepartir(repartoService.pendiente(SesionActual.idRequerido(), tareaId));
+    }
+
+    /** Reparte ese tiempo entre los clientes marcados, en proporción a sus minutos. */
+    @PostMapping("/reparto/{tareaId}")
+    public TiempoDTO.Estado repartir(@PathVariable Long tareaId,
+                                     @org.springframework.web.bind.annotation.RequestBody java.util.List<TiempoDTO.ParteCliente> partes) {
+        return repartoService.repartir(SesionActual.idRequerido(), tareaId, partes);
+    }
 
     @PostMapping("/iniciar/{tareaId}")
     public TiempoDTO.Estado iniciar(@PathVariable Long tareaId,
@@ -177,10 +191,17 @@ public class TareaTiempoController {
         return analisisService.rentabilidadTrabajadores(desde, hasta);
     }
 
-    /** Presupuesto anual de horas por cliente y cuota laborable de cada trabajador. Solo administradores. */
+    /**
+     * Presupuesto anual de horas por cliente y cuota laborable de cada trabajador. Los administradores lo ven entero; el resto, solo su
+     * propia jornada: sin clientes (tarifas y costes) y sin las horas de los demás.
+     */
     @GetMapping("/presupuesto")
     public api.aura.dto.modulo_tareas.PresupuestoTiempoDTO.Presupuesto presupuesto(@RequestParam(required = false) Integer anio) {
-        SesionActual.exigirAdmin();
-        return presupuestoService.calcular(anio);
+        Integer actual = SesionActual.idRequerido();
+        api.aura.dto.modulo_tareas.PresupuestoTiempoDTO.Presupuesto completo = presupuestoService.calcular(anio);
+        if (api.aura.config.AuraUserHolder.esAdmin()) {
+            return completo;
+        }
+        return api.aura.service.modulo_tareas.TareaTiempoPresupuestoService.soloTrabajador(completo, actual);
     }
 }

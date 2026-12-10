@@ -8,6 +8,8 @@ import api.aura.entity.modulo_tareas.mt_CosteHora;
 import api.aura.entity.modulo_tareas.mt_Tarea;
 import api.aura.entity.modulo_tareas.mt_TareaTramo;
 import api.aura.repository.ServicioRepository;
+import api.aura.repository.UsuarioRepository;
+import api.aura.service.modulo_registro_horario.CalendarioFestivos;
 import api.aura.repository.modulo_tareas.mt_CosteHoraRepository;
 import api.aura.repository.modulo_tareas.mt_TareaRepository;
 import api.aura.repository.modulo_tareas.mt_TareaTramoRepository;
@@ -25,6 +27,7 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /** Análisis del tiempo de los tramos de cronómetro para las gráficas: categorías, vencidas, franjas y rentabilidad. */
 @Service
@@ -38,6 +41,7 @@ public class TareaTiempoAnalisisService {
     private final mt_TareaRepository tareaRepository;
     private final ServicioRepository servicioRepository;
     private final mt_CosteHoraRepository costeRepository;
+    private final UsuarioRepository usuarioRepository;
 
     /** CIF de los clientes potenciales. Opcional: sin él, cada potencial es su nombre. */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -187,6 +191,9 @@ public class TareaTiempoAnalisisService {
     /**
      * Rentabilidad de cada trabajador: sus horas por cliente, el coste de esas horas y la parte del ingreso del cliente que le toca
      * en proporción a las horas que trabajó en él frente a las de todos. Las horas sin cliente solo tienen coste.
+     * El coste real de cada trabajador con coste por hora es el de su jornada en el periodo (con la misma regla que el presupuesto:
+     * sin fines de semana ni festivos, vacaciones incluidas), no solo el de lo cronometrado: lo que no se imputa a ninguna tarea
+     * es coste no imputado. También salen los clientes (con ingresos aunque no tengan horas) y el total de la empresa.
      */
     @Transactional(readOnly = true)
     public AnalisisTiempoDTO.RentabilidadTrabajadores rentabilidadTrabajadores(LocalDate desde, LocalDate hasta) {
@@ -201,6 +208,8 @@ public class TareaTiempoAnalisisService {
         Map<Integer, Map<Integer, double[]>> porTrabajador = new LinkedHashMap<>();
         Map<Integer, String> nombresCliente = new java.util.HashMap<>();
         Map<Integer, Long> segundosCliente = new java.util.HashMap<>();
+        Map<Integer, Double> costeCliente = new java.util.HashMap<>();
+        Map<Integer, Long> sinCosteCliente = new java.util.HashMap<>();
         for (mt_TareaTramo t : tramoRepository.solapadosDeTodos(rango[0], rango[1])) {
             long seg = TareaTiempoService.segundosEn(t, rango[0], rango[1], ahora);
             if (seg <= 0) {
@@ -221,8 +230,25 @@ public class TareaTiempoAnalisisService {
             java.math.BigDecimal euros = TareaTiempoCosteService.costeVigente(costesPorUsuario.getOrDefault(uid, List.of()), dia);
             if (euros == null) {
                 fila[2] += seg;
+                if (c != null) {
+                    sinCosteCliente.merge(c.getId(), seg, Long::sum);
+                }
             } else {
-                fila[1] += euros.doubleValue() * seg / 3600.0;
+                double importe = euros.doubleValue() * seg / 3600.0;
+                fila[1] += importe;
+                if (c != null) {
+                    costeCliente.merge(c.getId(), importe, Double::sum);
+                }
+            }
+        }
+
+        // Quien tiene coste por hora entra aunque no haya cronometrado nada: su jornada también cuesta
+        for (Map.Entry<Integer, List<mt_CosteHora>> e : costesPorUsuario.entrySet()) {
+            if (!porTrabajador.containsKey(e.getKey()) && e.getValue().stream().anyMatch(ch -> !ch.getDesde().isAfter(hasta))) {
+                usuarioRepository.findById(e.getKey()).ifPresent(u -> {
+                    nombresTrabajador.put(u.getId(), u.getNombre());
+                    porTrabajador.put(u.getId(), new LinkedHashMap<>());
+                });
             }
         }
 
@@ -231,12 +257,39 @@ public class TareaTiempoAnalisisService {
             double parte = ingresoEnRango(s, desde, hasta);
             if (parte > 0) {
                 ingresosCliente.merge(s.getCliente().getId(), parte, Double::sum);
+                nombresCliente.putIfAbsent(s.getCliente().getId(), s.getCliente().getNombre());
             }
         }
+
+        // Jornada del periodo: días laborables con la jornada de verano o invierno
+        Set<LocalDate> festivos = new java.util.HashSet<>();
+        for (int anio = desde.getYear(); anio <= hasta.getYear(); anio++) {
+            festivos.addAll(CalendarioFestivos.festivosDelAnio(anio));
+        }
+        double totalCosteJornada = 0;
+        double totalCosteCronometrado = 0;
+        double totalCosteNoImputado = 0;
+        double totalCosteInterno = 0;
+        long totalSegundosJornada = 0;
+        long totalSegundos = 0;
+        long totalSegundosSinCoste = 0;
+        java.util.Set<Integer> sinCosteNombres = new java.util.TreeSet<>();
 
         List<AnalisisTiempoDTO.TrabajadorRentabilidad> resultado = new ArrayList<>();
         for (Map.Entry<Integer, Map<Integer, double[]>> e : porTrabajador.entrySet()) {
             List<AnalisisTiempoDTO.ClienteDeTrabajador> clientes = new ArrayList<>();
+            double costeJornada = 0;
+            long segundosJornada = 0;
+            List<mt_CosteHora> costesDelTrabajador = costesPorUsuario.getOrDefault(e.getKey(), List.of());
+            for (LocalDate d = desde; !d.isAfter(hasta); d = d.plusDays(1)) {
+                java.math.BigDecimal euros = TareaTiempoPresupuestoService.laborable(d, festivos)
+                        ? TareaTiempoCosteService.costeVigente(costesDelTrabajador, d) : null;
+                if (euros != null) {
+                    double horasDia = TareaTiempoPresupuestoService.horasDia(d);
+                    costeJornada += euros.doubleValue() * horasDia;
+                    segundosJornada += Math.round(horasDia * 3600);
+                }
+            }
             long segundos = 0;
             long sinCoste = 0;
             double ingresos = 0;
@@ -260,11 +313,49 @@ public class TareaTiempoAnalisisService {
             // Más horas primero y la línea sin cliente siempre al final
             clientes.sort(Comparator.comparing((AnalisisTiempoDTO.ClienteDeTrabajador c) -> c.getClienteId() == null)
                     .thenComparing(Comparator.comparingLong(AnalisisTiempoDTO.ClienteDeTrabajador::getSegundos).reversed()));
+            // Si cronometra más que su jornada, lo cronometrado es el coste real y no queda nada sin imputar
+            double costeReal = Math.max(costeJornada, coste);
+            double noImputado = costeReal - coste;
+            double interno = e.getValue().containsKey(0) ? e.getValue().get(0)[1] : 0;
+            totalCosteJornada += costeReal;
+            totalCosteCronometrado += coste;
+            totalCosteNoImputado += noImputado;
+            totalCosteInterno += interno;
+            totalSegundosJornada += segundosJornada;
+            totalSegundos += segundos;
+            totalSegundosSinCoste += sinCoste;
+            if (sinCoste > 0) {
+                sinCosteNombres.add(e.getKey());
+            }
             resultado.add(new AnalisisTiempoDTO.TrabajadorRentabilidad(e.getKey(), nombresTrabajador.get(e.getKey()), segundos,
-                    redondear(ingresos), redondear(coste), sinCoste, clientes));
+                    redondear(ingresos), redondear(coste), sinCoste, clientes,
+                    redondear(costeReal), segundosJornada, redondear(noImputado)));
         }
         resultado.sort(Comparator.comparingLong(AnalisisTiempoDTO.TrabajadorRentabilidad::getSegundos).reversed());
-        return new AnalisisTiempoDTO.RentabilidadTrabajadores(resultado);
+
+        // Clientes: todos los que facturan o tienen horas, aunque nadie haya trabajado en ellos
+        List<AnalisisTiempoDTO.ClienteRentabilidad> porCliente = new ArrayList<>();
+        double totalIngresos = 0;
+        double ingresosSinHoras = 0;
+        for (Integer id : new java.util.TreeSet<>(java.util.stream.Stream.concat(ingresosCliente.keySet().stream(),
+                segundosCliente.keySet().stream()).collect(Collectors.toSet()))) {
+            double ingreso = ingresosCliente.getOrDefault(id, 0.0);
+            long seg = segundosCliente.getOrDefault(id, 0L);
+            totalIngresos += ingreso;
+            if (seg == 0) {
+                ingresosSinHoras += ingreso;
+            }
+            porCliente.add(new AnalisisTiempoDTO.ClienteRentabilidad(id, nombresCliente.get(id), seg, redondear(ingreso),
+                    redondear(costeCliente.getOrDefault(id, 0.0)), sinCosteCliente.getOrDefault(id, 0L)));
+        }
+        porCliente.sort(Comparator.comparingDouble((AnalisisTiempoDTO.ClienteRentabilidad c) -> c.getIngresos() - c.getCoste()));
+
+        double costeClientes = totalCosteCronometrado - totalCosteInterno;
+        AnalisisTiempoDTO.Empresa empresa = new AnalisisTiempoDTO.Empresa(redondear(totalIngresos), redondear(ingresosSinHoras),
+                redondear(totalCosteJornada), redondear(costeClientes), redondear(totalCosteInterno),
+                redondear(totalCosteNoImputado), totalSegundosJornada, totalSegundos, totalSegundosSinCoste,
+                sinCosteNombres.stream().map(nombresTrabajador::get).toList());
+        return new AnalisisTiempoDTO.RentabilidadTrabajadores(resultado, porCliente, empresa);
     }
 
     private static double redondear(double v) {

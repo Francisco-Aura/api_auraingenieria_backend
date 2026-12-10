@@ -21,6 +21,8 @@ public interface mt_TareaSolicitudRepository extends JpaRepository<mt_TareaSolic
 
     List<mt_TareaSolicitud> findByUsuarioIdAndEstadoOrderByCreadaElAscIdAsc(Integer usuarioId, String estado);
 
+    long countByEstado(String estado);
+
     boolean existsByTramoIdAndTipoAndEstado(Long tramoId, String tipo, String estado);
 
     /** La solicitud, bloqueada hasta el final de la transacción: no se resuelve dos veces. */

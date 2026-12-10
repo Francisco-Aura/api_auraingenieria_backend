@@ -55,6 +55,21 @@ public class TareaClasificacionService {
         return categoria != null && INTERNAS.stream().anyMatch(i -> igual(categoria.getCodigo(), i) || igual(categoria.getNombre(), i));
     }
 
+    /**
+     * Actividades que se despachan en tanda, un cliente detrás de otro: además de la tarea de cada cliente tienen una sin cliente,
+     * «Varios clientes», y su tiempo se reparte al parar entre los clientes que se marquen. Categoría y subcategorías, por código.
+     */
+    static final Map<String, List<String>> VARIOS_CLIENTES = Map.of(
+            "GEN", List.of("FAC_CLI"),
+            "GE", List.of("FACT", "REV_ALM", "REV_FAC", "REV_INF"),
+            "TM", List.of("FACT"));
+
+    static boolean admiteVariosClientes(mt_Categoria categoria, mt_SubCategoria subcategoria) {
+        return categoria != null && subcategoria != null && VARIOS_CLIENTES.entrySet().stream()
+                .anyMatch(e -> (igual(categoria.getCodigo(), e.getKey()) || igual(categoria.getNombre(), e.getKey()))
+                        && e.getValue().stream().anyMatch(codigo -> igual(subcategoria.getCodigo(), codigo)));
+    }
+
     private final mt_CategoriaRepository categorias;
     private final mt_TipoTrabajoRepository tipos;
     private final mt_ProductoCategoriaRepository productoCategoria;

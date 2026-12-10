@@ -49,6 +49,8 @@ public class TareaTiempoPresupuestoService {
     private static final MonthDay VERANO_HASTA = MonthDay.of(9, 15);
     /** A partir de este porcentaje de lo devengado (o de la cuota) se avisa de que va justo. */
     static final double AJUSTADO = 0.9;
+    /** Por debajo de esta parte de la jornada registrada se considera que el trabajador registra poco. */
+    static final double REGISTRO_MINIMO = 0.8;
     private static final long SIN_CLASIFICAR_ID = 0L;
     private static final String SIN_CLASIFICAR = "Sin clasificar";
 
@@ -81,6 +83,16 @@ public class TareaTiempoPresupuestoService {
         String nombre;
         long segundosAnio;
         long segundosSemana;
+        long segundosMes;
+    }
+
+    /** Lo que ve quien no es administrador: su propia jornada, sin clientes (tarifas y costes) ni las horas de los demás. */
+    public static PresupuestoTiempoDTO.Presupuesto soloTrabajador(PresupuestoTiempoDTO.Presupuesto completo, Integer usuarioId) {
+        List<PresupuestoTiempoDTO.Trabajador> propio = completo.getTrabajadores().stream()
+                .filter(t -> t.getUsuarioId().equals(usuarioId))
+                .collect(java.util.stream.Collectors.toList());
+        return new PresupuestoTiempoDTO.Presupuesto(completo.getAnio(), completo.getHoy(), completo.getHorasLaborablesAnio(),
+                completo.getHorasLaborablesHastaHoy(), completo.getDiasLaborablesRestantes(), List.of(), propio);
     }
 
     @Transactional(readOnly = true)
@@ -138,6 +150,8 @@ public class TareaTiempoPresupuestoService {
         LocalDateTime desdeAnio = ini.atStartOfDay();
         LocalDateTime hastaHoy = hoy.plusDays(1).atStartOfDay();
         LocalDateTime lunes = hoy.with(DayOfWeek.MONDAY).atStartOfDay();
+        LocalDateTime mesInicio = hoy.withDayOfMonth(1).atStartOfDay();
+        LocalDateTime hoyInicio = hoy.atStartOfDay();
         if (!hoy.isBefore(ini)) {
             for (mt_TareaTramo t : tramoRepository.solapadosDeTodos(desdeAnio, hastaHoy)) {
                 long seg = TareaTiempoService.segundosEn(t, desdeAnio, hastaHoy, ahora);
@@ -147,7 +161,8 @@ public class TareaTiempoPresupuestoService {
                 FilaTrabajador w = trabajadores.computeIfAbsent(t.getUsuario().getId(), k -> new FilaTrabajador());
                 w.nombre = t.getUsuario().getNombre();
                 w.segundosAnio += seg;
-                w.segundosSemana += Math.max(0, TareaTiempoService.segundosEn(t, lunes, hastaHoy, ahora));
+                w.segundosSemana += Math.max(0, TareaTiempoService.segundosEn(t, lunes, hoyInicio, ahora));
+                w.segundosMes += Math.max(0, TareaTiempoService.segundosEn(t, mesInicio, hoyInicio, ahora));
 
                 mt_Tarea tarea = t.getTarea();
                 Cliente c = tarea.getClienteRelacionado();
@@ -192,24 +207,23 @@ public class TareaTiempoPresupuestoService {
         clientes.sort(Comparator.comparing(PresupuestoTiempoDTO.ClienteGrupo::getPorcentaje,
                 Comparator.nullsLast(Comparator.reverseOrder())));
 
-        double jornadaDia = horasDia(hoy);
-        double jornadaSemana = horasSemana(hoy);
-        long diasSemanaLaborables = diasLaborables(hoy.with(DayOfWeek.MONDAY), hoy.with(DayOfWeek.SUNDAY), festivos);
-        long diasSemanaTranscurridos = diasLaborables(hoy.with(DayOfWeek.MONDAY), hoy, festivos);
+        // Semana y mes en curso, solo con días cerrados: hoy no cuenta porque aún no ha terminado
+        LocalDate ayer = hoy.minusDays(1);
+        double cuotaSemana = horasLaborables(hoy.with(DayOfWeek.MONDAY), ayer, festivos);
+        double cuotaMes = horasLaborables(hoy.withDayOfMonth(1), ayer, festivos);
         List<PresupuestoTiempoDTO.Trabajador> personas = new ArrayList<>();
         for (Map.Entry<Integer, FilaTrabajador> e : trabajadores.entrySet()) {
             FilaTrabajador w = e.getValue();
-            double horas = w.segundosAnio / 3600.0;
-            double porcentaje = capacidadHoy > 0 ? horas / capacidadHoy : 0;
-            double horasSemana = w.segundosSemana / 3600.0;
-            double proyeccionSemana = diasSemanaTranscurridos > 0 ? horasSemana / diasSemanaTranscurridos * diasSemanaLaborables : horasSemana;
-            double cuotaSemana = jornadaSemana / 5 * diasSemanaLaborables;
+            double porcentaje = capacidadHoy > 0 ? w.segundosAnio / 3600.0 / capacidadHoy : 0;
+            Double porcentajeSemana = cuotaSemana > 0 ? w.segundosSemana / 3600.0 / cuotaSemana : null;
+            Double porcentajeMes = cuotaMes > 0 ? w.segundosMes / 3600.0 / cuotaMes : null;
             personas.add(new PresupuestoTiempoDTO.Trabajador(e.getKey(), w.nombre, w.segundosAnio, capacidadHoy, capacidadAnio,
-                    porcentaje, porcentaje * capacidadAnio, estado(porcentaje),
-                    diasHoy > 0 ? horas / diasHoy : 0, jornadaDia, w.segundosSemana, cuotaSemana,
-                    proyeccionSemana, estado(cuotaSemana > 0 ? proyeccionSemana / cuotaSemana : 0)));
+                    porcentaje, w.segundosSemana, cuotaSemana, porcentajeSemana, estadoRegistro(porcentajeSemana),
+                    w.segundosMes, cuotaMes, porcentajeMes, estadoRegistro(porcentajeMes)));
         }
-        personas.sort(Comparator.comparingDouble(PresupuestoTiempoDTO.Trabajador::getPorcentaje).reversed());
+        // Primero quien menos registra este mes
+        personas.sort(Comparator.comparing(PresupuestoTiempoDTO.Trabajador::getPorcentajeMes,
+                Comparator.nullsLast(Comparator.naturalOrder())));
 
         return new PresupuestoTiempoDTO.Presupuesto(anio, hoy, capacidadAnio, capacidadHoy, diasRestantes, clientes, personas);
     }
@@ -329,6 +343,11 @@ public class TareaTiempoPresupuestoService {
 
     static String estado(double porcentaje) {
         return porcentaje > 1.0 ? "EXCEDE" : porcentaje >= AJUSTADO ? "AJUSTADO" : "OK";
+    }
+
+    /** Cobertura de la jornada registrada: por debajo de {@link #REGISTRO_MINIMO} se avisa de que registra poco. */
+    static String estadoRegistro(Double cobertura) {
+        return cobertura == null ? "SIN_DATOS" : cobertura > 1.0 ? "EXCEDE" : cobertura < REGISTRO_MINIMO ? "POCO" : "COMPLETO";
     }
 
     private static double redondear(double v) {

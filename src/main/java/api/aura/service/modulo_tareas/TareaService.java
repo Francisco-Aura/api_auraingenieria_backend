@@ -106,10 +106,28 @@ public class TareaService {
         return tareaRepository.findById(tareaId).map(this::esCompartida).orElse(false);
     }
 
-    /** Actividad interna del Workmeter (reuniones, bancos…): trabajo continuo que no va por clientes. */
+    /**
+     * Actividad interna del Workmeter (reuniones, bancos…): trabajo continuo que no va por clientes. Lo que se reparte a un cliente
+     * (la facturación a clientes) deja de ser interno y cuenta como tiempo suyo.
+     */
     public boolean esActividadInterna(mt_Tarea tarea) {
-        return tarea != null && tarea.getTareaProyectoId() == null && esTrabajoGeneral(tarea)
+        return tarea != null && tarea.getTareaProyectoId() == null && tarea.getClienteRelacionado() == null
+                && tarea.getClientePotencialNombre() == null && esTrabajoGeneral(tarea)
                 && TareaClasificacionService.esInterna(tarea.getCategoria());
+    }
+
+    /** La tarea general de una actividad que va por clientes: trabajo continuo, sin cliente y que no es interno. */
+    public boolean esGeneralSinCliente(mt_Tarea tarea) {
+        return tarea != null && tarea.getTareaProyectoId() == null && tarea.getClienteRelacionado() == null
+                && tarea.getClientePotencialNombre() == null && esTrabajoGeneral(tarea)
+                && !TareaClasificacionService.esInterna(tarea.getCategoria());
+    }
+
+    /** La tarea «Varios clientes» de una actividad en tanda: sin cliente hasta que su tiempo se reparte. */
+    public boolean esVariosClientes(mt_Tarea tarea) {
+        return tarea != null && tarea.getTareaProyectoId() == null && tarea.getClienteRelacionado() == null
+                && tarea.getClientePotencialNombre() == null && esTrabajoGeneral(tarea)
+                && TareaClasificacionService.admiteVariosClientes(tarea.getCategoria(), tarea.getSubcategoria());
     }
 
     /** Alta de una tarea repetitiva compartida, creada sola (servicio contratado o actividad interna): con su historial y sin avisar a nadie. */
@@ -874,6 +892,7 @@ public class TareaService {
                                 tarea.getSubcategoria() != null ? tarea.getSubcategoria().getId() : null)
                         : null)
                 .actividadInterna(esActividadInterna(tarea) ? Boolean.TRUE : null)
+                .variosClientes(esVariosClientes(tarea) ? Boolean.TRUE : null)
                 .vencida(esVencida(tarea, ahora))
                 .fijada(tarea.getFijada())
                 .comentarios(comentarios)

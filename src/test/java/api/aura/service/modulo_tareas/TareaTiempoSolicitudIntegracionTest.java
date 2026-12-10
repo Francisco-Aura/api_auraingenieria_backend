@@ -31,7 +31,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /** Pedir, aprobar, rechazar y retirar cambios del tiempo, con la base de datos de pruebas. */
-@SpringBootTest(properties = {"workmeter.activo=true", "workmeter.repetitivas.cada-ms=3600000"})
+@SpringBootTest(properties = {"workmeter.activo=true", "workmeter.repetitivas.cada-ms=3600000",
+        "workmeter.solicitudes.avisar-nombre=SOL Jefa"})
 class TareaTiempoSolicitudIntegracionTest {
 
     @Autowired private TareaTiempoSolicitudService solicitudes;
@@ -50,6 +51,7 @@ class TareaTiempoSolicitudIntegracionTest {
     private Usuario ana;
     private Usuario luis;
     private Usuario jefa;
+    private Usuario otroJefe;
     private mt_TareaEstado pendiente;
     private Long informe;
     private Long llamadas;
@@ -61,6 +63,7 @@ class TareaTiempoSolicitudIntegracionTest {
         ana = usuarios.save(Usuario.builder().nombre("SOL Ana").nivelAcceso(3).build());
         luis = usuarios.save(Usuario.builder().nombre("SOL Luis").nivelAcceso(3).build());
         jefa = usuarios.save(Usuario.builder().nombre("SOL Jefa").nivelAcceso(1).build());
+        otroJefe = usuarios.save(Usuario.builder().nombre("SOL Otro jefe").nivelAcceso(1).build());
         pendiente = estados.save(mt_TareaEstado.builder().nombre("SOL Pendiente").orden(-96).cuentaTiempo(false).esBloqueo(false).estadoFinal(false).build());
         informe = tarea("SOL Informe", ana);
         llamadas = tarea("SOL Llamadas", ana);
@@ -84,6 +87,7 @@ class TareaTiempoSolicitudIntegracionTest {
         usuarios.delete(ana);
         usuarios.delete(luis);
         usuarios.delete(jefa);
+        usuarios.delete(otroJefe);
         estados.delete(pendiente);
     }
 
@@ -153,7 +157,7 @@ class TareaTiempoSolicitudIntegracionTest {
     }
 
     @Test
-    void pedir_no_cambia_el_tiempo_y_avisa_al_administrador() {
+    void pedir_no_cambia_el_tiempo_y_avisa_solo_a_quien_lleva_las_solicitudes() {
         tramo(informe, 9, 11, mt_TareaTramo.CIERRE_MANUAL);
         tramo(llamadas, 11, 12, mt_TareaTramo.CIERRE_MANUAL);
 
@@ -168,6 +172,11 @@ class TareaTiempoSolicitudIntegracionTest {
             assertThat(n.getEnlace()).isEqualTo("usuarioId=" + ana.getId() + "&fecha=" + dia);
         });
         assertThat(avisos(ana)).isEmpty();
+        // Ser de nivel 1 no basta: ni aviso ni punto rojo
+        assertThat(avisos(otroJefe)).isEmpty();
+        assertThat(solicitudes.pendientesDeAviso(jefa.getId())).isPositive();
+        assertThat(solicitudes.pendientesDeAviso(otroJefe.getId())).isZero();
+        assertThat(solicitudes.pendientesDeAviso(ana.getId())).isZero();
     }
 
     @Test

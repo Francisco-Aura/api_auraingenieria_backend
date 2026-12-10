@@ -25,6 +25,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Predicate;
 
 /**
  * Tareas repetitivas de los clientes: cada servicio contratado abre, para su cliente, una tarea por cada subcategoría repetitiva de la
@@ -97,8 +98,14 @@ public class TareaRepetitivaService implements ApplicationRunner {
             }
         }
         for (mt_Categoria categoria : categorias.findAll()) {
-            if (Boolean.TRUE.equals(categoria.getActivo()) && TareaClasificacionService.esInterna(categoria)) {
+            if (!Boolean.TRUE.equals(categoria.getActivo())) {
+                continue;
+            }
+            if (TareaClasificacionService.esInterna(categoria)) {
                 nuevas += abrir(null, categoria, hechas);
+            } else {
+                // La de «Varios clientes» de cada actividad en tanda: sin cliente, y su tiempo se reparte al parar
+                nuevas += abrir(null, categoria, hechas, sub -> TareaClasificacionService.admiteVariosClientes(categoria, sub));
             }
         }
         return nuevas;
@@ -106,10 +113,14 @@ public class TareaRepetitivaService implements ApplicationRunner {
 
     /** Abre las repetitivas que falten de una categoría: para un cliente, o sin cliente si es interna. */
     private int abrir(Integer clienteId, mt_Categoria categoria, Set<mt_TareaRepetitiva.Clave> hechas) {
+        return abrir(clienteId, categoria, hechas, sub -> true);
+    }
+
+    private int abrir(Integer clienteId, mt_Categoria categoria, Set<mt_TareaRepetitiva.Clave> hechas, Predicate<mt_SubCategoria> cuales) {
         Long categoriaId = categoria.getId();
         Integer constancia = clienteId != null ? clienteId : SIN_CLIENTE;
         List<mt_SubCategoria> repetitivas = categoria.getSubcategorias().stream()
-                .filter(sub -> Boolean.TRUE.equals(sub.getActivo()) && tipos.esGeneral(categoriaId, sub.getId()))
+                .filter(sub -> Boolean.TRUE.equals(sub.getActivo()) && tipos.esGeneral(categoriaId, sub.getId()) && cuales.test(sub))
                 .toList();
         int nuevas = 0;
         for (mt_SubCategoria sub : repetitivas) {
@@ -128,8 +139,11 @@ public class TareaRepetitivaService implements ApplicationRunner {
 
     private mt_Tarea crear(Integer clienteId, mt_Categoria categoria, mt_SubCategoria subcategoria) {
         Cliente cliente = clienteId != null ? clientes.getReferenceById(clienteId) : null;
+        String titulo = cliente == null && TareaClasificacionService.admiteVariosClientes(categoria, subcategoria)
+                ? subcategoria.getNombre() + " · Varios clientes"
+                : TareaActividadService.titulo(subcategoria, cliente);
         return tareaService.crearCompartida(mt_Tarea.builder()
-                .titulo(TareaActividadService.titulo(subcategoria, cliente))
+                .titulo(titulo)
                 .prioridad(2)
                 .notificar(false)
                 .enviarCorreo(false)

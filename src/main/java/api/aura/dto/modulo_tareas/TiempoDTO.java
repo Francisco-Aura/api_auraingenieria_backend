@@ -29,6 +29,22 @@ public final class TiempoDTO {
         private final String ultimaTareaTitulo;
     }
 
+    /** Parte de un reparto de «Varios clientes»: los minutos son el peso con el que se reparte lo pendiente. */
+    @Getter
+    @lombok.NoArgsConstructor
+    @AllArgsConstructor
+    public static class ParteCliente {
+        private Integer clienteId;
+        private Integer minutos;
+    }
+
+    /** Lo que queda por repartir entre clientes. */
+    @Getter
+    @AllArgsConstructor
+    public static class PorRepartir {
+        private final long segundos;
+    }
+
     @Getter
     @AllArgsConstructor
     public static class PorTarea {

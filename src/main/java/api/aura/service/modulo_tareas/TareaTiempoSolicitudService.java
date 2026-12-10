@@ -11,6 +11,8 @@ import api.aura.repository.UsuarioRepository;
 import api.aura.repository.modulo_tareas.mt_TareaRepository;
 import api.aura.repository.modulo_tareas.mt_TareaSolicitudRepository;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -23,6 +25,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 
 /**
@@ -30,6 +33,7 @@ import java.util.Set;
  * comprueba al pedirla, pero no cambia nada hasta que un administrador la aprueba. Aprobar aplica el ajuste (que vuelve a
  * comprobarse, porque el día puede haber cambiado) con el administrador como autor.
  */
+@Slf4j
 @Service
 @RequiredArgsConstructor
 @Transactional(readOnly = true)
@@ -46,7 +50,13 @@ public class TareaTiempoSolicitudService {
     private final TareaService tareaService;
     private final TareaNotificacionService notificacionService;
 
-    /** Guarda lo que pide el usuario y avisa a los administradores. */
+    /** Quién se entera de las solicitudes: una sola persona, no todo el nivel 1. Por nombre (pruebas en local) o, sin él, por id. */
+    @Value("${workmeter.solicitudes.avisar-id:6}")
+    private Integer avisarId;
+    @Value("${workmeter.solicitudes.avisar-nombre:}")
+    private String avisarNombre;
+
+    /** Guarda lo que pide el usuario y avisa a quien lleva las solicitudes. */
     @Transactional
     public TiempoSolicitudDTO.Solicitud crear(Integer usuarioId, TiempoSolicitudDTO.NuevaRequest r) {
         if (r == null || r.getTipo() == null) {
@@ -70,10 +80,25 @@ public class TareaTiempoSolicitudService {
         TiempoSolicitudDTO.Solicitud dto = dtos(List.of(guardada)).get(0);
         String mensaje = usuario.getNombre() + " pide " + describir(dto)
                 + (dto.getMotivo() != null ? " · " + dto.getMotivo() : "");
-        usuarioRepository.findByNivelAcceso(1).stream()
-                .filter(admin -> !admin.getId().equals(usuarioId))
-                .forEach(admin -> notificacionService.notificarTiempo(admin, TITULO_AVISO, mensaje, enlace(guardada)));
+        Optional<Usuario> destinatario = destinatarioDeAvisos();
+        if (destinatario.isEmpty()) {
+            log.warn("Solicitud de tiempo {} sin avisar: no existe el usuario configurado en workmeter.solicitudes", guardada.getId());
+        }
+        destinatario.filter(u -> !u.getId().equals(usuarioId))
+                .ifPresent(u -> notificacionService.notificarTiempo(u, TITULO_AVISO, mensaje, enlace(guardada)));
         return dto;
+    }
+
+    /** Cuántas esperan respuesta, para el punto rojo del menú: solo se le enseña a quien recibe los avisos. */
+    public long pendientesDeAviso(Integer usuarioId) {
+        boolean esQuienLasLleva = destinatarioDeAvisos().map(u -> u.getId().equals(usuarioId)).orElse(false);
+        return esQuienLasLleva ? solicitudRepository.countByEstado(mt_TareaSolicitud.PENDIENTE) : 0;
+    }
+
+    private Optional<Usuario> destinatarioDeAvisos() {
+        return avisarNombre.isBlank()
+                ? usuarioRepository.findById(avisarId)
+                : usuarioRepository.findFirstByNombreIgnoreCase(avisarNombre.trim());
     }
 
     private mt_TareaSolicitud pedirReparto(Integer usuarioId, TiempoSolicitudDTO.NuevaRequest r) {

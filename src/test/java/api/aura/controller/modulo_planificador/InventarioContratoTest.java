@@ -219,6 +219,17 @@ class InventarioContratoTest {
     }
 
     @Test
+    void unaEstructuraPuedeValerParaVariasCubiertasGuardadasEnElOrdenDeLaLista() throws Exception {
+        // Cada valor se normaliza, se quitan repetidos y quedan en el orden de la lista cerrada
+        JsonNode e = leer(peticionPost("/equipment", "{\"category\":\"estructura\",\"group\":\"modulos\",\"attrs\":{\"cubierta\":\"panel sandwich, plana,Plana\"}}").andExpect(status().isCreated()));
+        assertEquals("Plana, Panel sándwich", e.get("attrs").get("cubierta").asText());
+        // Un valor fuera de la lista invalida todo el conjunto
+        peticionPost("/equipment", "{\"category\":\"estructura\",\"group\":\"modulos\",\"attrs\":{\"cubierta\":\"Plana, Volcán\"}}").andExpect(status().isUnprocessableEntity());
+        // Las demás listas cerradas siguen admitiendo un único valor
+        peticionPost("/equipment", "{\"category\":\"protecciones\",\"group\":\"electricidad\",\"attrs\":{\"tipo\":\"CC, AC\"}}").andExpect(status().isUnprocessableEntity());
+    }
+
+    @Test
     void precioNegativoOFaltarCategoriaEsError422() throws Exception {
         peticionPost("/equipment", "{\"category\":\"contadores\",\"group\":\"electricidad\",\"unit_price\":-1}")
                 .andExpect(status().isUnprocessableEntity());
