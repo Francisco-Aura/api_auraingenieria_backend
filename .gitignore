@@ -53,10 +53,6 @@ logs/
 src/main/resources/BBDD/Backup_*.sql
 *.dump
 
-### Claude Code ###
-.claude/relevo.md
-.claude/settings.local.json
-
 ### Markdown: no se sube nada ###
 *.md
 
